@@ -533,3 +533,102 @@ fn test_paused_blocks_milestone_submission() {
     client.set_paused(&true);
     assert!(client.try_submit_milestone(&0, &sample_hash(&env, 1)).is_err());
 }
+
+#[test]
+fn test_unauthorized_approve_and_reject_fail() {
+    // No auths are mocked: the platform's require_auth() must reject both calls.
+    let env = Env::default();
+    let id = env.register(MilestonesContract, ());
+    let client = MilestonesContractClient::new(&env, &id);
+    let (creator, platform, escrow) = (
+        Address::generate(&env),
+        Address::generate(&env),
+        Address::generate(&env),
+    );
+    client.initialize(&creator, &platform, &escrow, &plan(&env, &[10000]));
+
+    assert!(client.try_approve_milestone(&0).is_err());
+    assert!(client.try_reject_milestone(&0, &sample_hash(&env, 0xEE)).is_err());
+    assert_eq!(client.get_milestone(&0).status, MilestoneStatus::Pending);
+}
+
+#[test]
+fn test_double_release_does_not_pay_twice() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(100);
+
+    let token_admin = Address::generate(&env);
+    let (token_client, stellar_client) = create_token_contract(&env, &token_admin);
+
+    let creator = Address::generate(&env);
+    let platform = Address::generate(&env);
+    let contributor = Address::generate(&env);
+    stellar_client.mint(&contributor, &1000);
+
+    let milestones_id = env.register(MilestonesContract, ());
+    let milestones_client = MilestonesContractClient::new(&env, &milestones_id);
+    let escrow_id = env.register(EscrowContract, ());
+    let escrow_client = EscrowContractClient::new(&env, &escrow_id);
+
+    escrow_client.initialize(&milestones_id, &1u64, &1000i128, &500u64, &token_client.address);
+    milestones_client.initialize(&creator, &platform, &escrow_id, &plan(&env, &[3000, 3000, 4000]));
+    escrow_client.deposit(&contributor, &1000);
+
+    milestones_client.submit_milestone(&0, &sample_hash(&env, 0));
+    milestones_client.approve_milestone(&0);
+    assert_eq!(token_client.balance(&creator), 300);
+
+    // Approving the same milestone again must fail and move no funds.
+    assert!(milestones_client.try_approve_milestone(&0).is_err());
+    // Re-submitting an already-approved milestone must fail as well.
+    assert!(milestones_client.try_submit_milestone(&0, &sample_hash(&env, 9)).is_err());
+
+    assert_eq!(milestones_client.get_milestone(&0).status, MilestoneStatus::Approved);
+    assert_eq!(token_client.balance(&creator), 300);
+    assert_eq!(token_client.balance(&escrow_id), 700);
+}
+
+#[test]
+fn test_out_of_order_approval_conserves_total() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(100);
+
+    let token_admin = Address::generate(&env);
+    let (token_client, stellar_client) = create_token_contract(&env, &token_admin);
+
+    let creator = Address::generate(&env);
+    let platform = Address::generate(&env);
+    let contributor = Address::generate(&env);
+    stellar_client.mint(&contributor, &1000);
+
+    let milestones_id = env.register(MilestonesContract, ());
+    let milestones_client = MilestonesContractClient::new(&env, &milestones_id);
+    let escrow_id = env.register(EscrowContract, ());
+    let escrow_client = EscrowContractClient::new(&env, &escrow_id);
+
+    escrow_client.initialize(&milestones_id, &1u64, &1000i128, &500u64, &token_client.address);
+    milestones_client.initialize(&creator, &platform, &escrow_id, &plan(&env, &[3000, 3000, 4000]));
+    escrow_client.deposit(&contributor, &1000);
+
+    // Final milestone approved first: it is not the last approval, so it pays its share only.
+    milestones_client.submit_milestone(&2, &sample_hash(&env, 2));
+    milestones_client.approve_milestone(&2);
+    assert_eq!(token_client.balance(&creator), 400);
+
+    // Rejected milestone cannot be approved without being re-submitted.
+    milestones_client.submit_milestone(&1, &sample_hash(&env, 1));
+    milestones_client.reject_milestone(&1, &sample_hash(&env, 0xAA));
+    assert!(milestones_client.try_approve_milestone(&1).is_err());
+
+    milestones_client.submit_milestone(&0, &sample_hash(&env, 0));
+    milestones_client.approve_milestone(&0);
+    assert_eq!(token_client.balance(&creator), 700);
+
+    // Last approval sweeps the remainder so the full raise is paid out.
+    milestones_client.submit_milestone(&1, &sample_hash(&env, 3));
+    milestones_client.approve_milestone(&1);
+    assert_eq!(token_client.balance(&creator), 1000);
+    assert_eq!(token_client.balance(&escrow_id), 0);
+}
