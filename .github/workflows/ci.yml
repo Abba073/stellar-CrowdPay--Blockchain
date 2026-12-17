@@ -66,6 +66,37 @@ jobs:
           fail_ci_if_error: true
           token: ${{ secrets.CODECOV_TOKEN }}
 
+  backend-lockfile:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: backend/.nvmrc
+          cache: 'npm'
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install from lockfile (fails if package.json and lockfile disagree)
+        working-directory: ./backend
+        run: npm ci --ignore-scripts
+
+      - name: Verify dependency tree
+        working-directory: ./backend
+        run: npm ls --all --omit=optional > /dev/null
+
+      - name: Fail on lockfile drift
+        working-directory: ./backend
+        run: |
+          npm install --package-lock-only --ignore-scripts
+          git diff --exit-code -- package-lock.json || {
+            echo "::error::backend/package-lock.json is out of date. Run 'npm install' in backend/ and commit the result."
+            exit 1
+          }
+
   db-migrate:
     runs-on: ubuntu-latest
     services:
