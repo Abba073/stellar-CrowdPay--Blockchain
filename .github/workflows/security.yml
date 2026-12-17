@@ -1,0 +1,75 @@
+name: Security
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  schedule:
+    - cron: '0 6 * * 1'  # weekly, Monday 06:00 UTC: catches new advisories on unchanged lockfiles
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  npm-audit:
+    name: npm audit (${{ matrix.package }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: root
+            directory: .
+          - package: backend
+            directory: ./backend
+          - package: frontend
+            directory: ./frontend
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      # Gate: production dependencies, high and critical advisories fail the build.
+      - name: Audit production dependencies (blocking)
+        working-directory: ${{ matrix.directory }}
+        run: npm audit --omit=dev --audit-level=high
+
+      # Report: full tree including dev dependencies. Visible in logs, does not block.
+      - name: Audit full dependency tree (informational)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        working-directory: ${{ matrix.directory }}
+        run: npm audit --audit-level=moderate
+
+  cargo-audit:
+    name: cargo audit (contracts/soroban)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+
+      # Gate: known vulnerabilities in Cargo.lock fail the build. Accepted advisories go in .cargo/audit.toml.
+      - name: Audit Cargo.lock for vulnerabilities (blocking)
+        working-directory: ./contracts/soroban
+        run: cargo audit
+
+      # Report: unmaintained / unsound / yanked warnings. Visible in logs, does not block.
+      - name: Audit Cargo.lock warnings (informational)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        working-directory: ./contracts/soroban
+        run: cargo audit --deny warnings
