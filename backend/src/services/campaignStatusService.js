@@ -1,7 +1,7 @@
 const db = require('../config/database');
 const logger = require('../config/logger');
 const { triggerCampaignStatusActions } = require('./campaignStatusActions');
-const { runWithRequestContext, getRequestId } = require('../config/requestContext');
+const { getRequestContext, runWithContext } = require('../config/requestContext');
 
 const PREVIOUS_STATUS = 'active';
 const CRON_REQUEST_ID = 'campaign-status-cron';
@@ -14,9 +14,9 @@ let isRunning = false;
 
 async function runStatusActionsForCampaign(campaign) {
   if (!campaign) return;
-  const correlationId = requestId || getRequestId() || CRON_REQUEST_ID;
+  const correlationId = getRequestContext().requestId || CRON_REQUEST_ID;
   try {
-    await runWithRequestContext({ requestId: correlationId }, () =>
+    await runWithContext({ requestId: correlationId }, () =>
       triggerCampaignStatusActions(campaign, PREVIOUS_STATUS)
     );
   } catch (err) {
