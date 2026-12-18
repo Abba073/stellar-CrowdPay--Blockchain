@@ -5,9 +5,9 @@ import Widget from './Widget';
 
 const fetchMock = vi.fn();
 
-function renderWidget() {
+function renderWidget(search = '') {
   return render(
-    <MemoryRouter initialEntries={['/embed/campaigns/7']}>
+    <MemoryRouter initialEntries={[`/embed/campaigns/7${search}`]}>
       <Routes>
         <Route path="/embed/campaigns/:id" element={<Widget />} />
       </Routes>
@@ -84,6 +84,15 @@ describe('Widget', () => {
     const link = await screen.findByRole('link', { name: /fund on crowdpay/i });
     expect(link).toHaveAttribute('href', expect.stringContaining('/campaigns/7'));
     expect(link).toHaveAttribute('target', '_blank');
+  });
+
+  it('applies theme, size, and CTA query options', async () => {
+    fetchMock.mockResolvedValue({ ok: true, json: async () => campaignPayload });
+    const { container } = renderWidget('?theme=dark&size=large&cta=Support%20this%20campaign');
+
+    const link = await screen.findByRole('link', { name: 'Support this campaign' });
+    expect(link).toHaveStyle({ fontSize: '0.85rem' });
+    expect(container.firstChild).toHaveStyle({ background: 'rgb(17, 24, 39)' });
   });
 
   it('handles singular contributor counts', async () => {

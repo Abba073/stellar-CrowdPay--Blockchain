@@ -148,6 +148,26 @@ cd frontend && npm test       # Vitest
 
 ---
 
+## Campaign embeds
+
+The `/embed/campaigns/:id` and `/widget/campaigns/:id` routes accept optional query parameters:
+
+| Parameter | Supported values | Default |
+|---|---|---|
+| `theme` | `light`, `dark` | `light` |
+| `size` | `small`, `medium`, `large` | `medium` |
+| `cta` | URL-encoded link label | `Back this campaign` for `/embed`; `Fund on CrowdPay ->` for `/widget` |
+
+For example:
+
+```text
+/embed/campaigns/123?theme=dark&size=large&cta=Support%20this%20campaign
+```
+
+Unsupported theme or size values, and an empty CTA label, use their defaults. Embed descriptions and campaign updates render a limited Markdown format; raw HTML is escaped rather than interpreted. Campaign descriptions on the main campaign page remain plain text.
+
+---
+
 ## Key Concepts
 
 **Campaign wallet**: Each campaign has a dedicated Stellar account with a 2-of-2 multisig threshold — contributions go directly to it. The platform co-signer key is required for withdrawals.
