@@ -71,6 +71,62 @@ function buildAdminApp({ queryImpl, authUser, isAdmin = true, isSuperAdmin = fal
   return app;
 }
 
+test('PATCH suspend and feature: admins can moderate campaigns', async () => {
+  const updates = [];
+  const app = buildAdminApp({
+    queryImpl: async (text, params) => {
+      if (text.includes('SELECT id, status FROM campaigns WHERE id = $1')) {
+        return { rows: [{ id: 'campaign-1', status: 'active' }] };
+      }
+      if (text.includes('UPDATE campaigns SET status = $1')) {
+        updates.push({ action: 'suspend', params });
+        return { rows: [{ id: 'campaign-1', title: 'Test campaign', status: 'suspended' }] };
+      }
+      if (text.includes('SET featured = true')) {
+        updates.push({ action: 'feature', params });
+        return {
+          rows: [{ id: 'campaign-1', title: 'Test campaign', featured: true, featured_note: 'Reviewed' }],
+        };
+      }
+      return { rows: [] };
+    },
+  });
+
+  const suspended = await request(app)
+    .patch('/api/admin/campaigns/campaign-1/suspend')
+    .send({ reason: 'Policy violation' });
+  const featured = await request(app)
+    .patch('/api/admin/campaigns/campaign-1/feature')
+    .send({ note: 'Reviewed' });
+
+  assert.equal(suspended.status, 200);
+  assert.equal(suspended.body.campaign.status, 'suspended');
+  assert.equal(featured.status, 200);
+  assert.equal(featured.body.campaign.featured, true);
+  assert.deepEqual(updates, [
+    { action: 'suspend', params: ['suspended', 'campaign-1'] },
+    { action: 'feature', params: ['Reviewed', 'campaign-1'] },
+  ]);
+});
+
+test('PATCH suspend and feature: non-admin users are denied before campaign changes', async () => {
+  let queryCount = 0;
+  const app = buildAdminApp({
+    isAdmin: false,
+    queryImpl: async () => {
+      queryCount += 1;
+      return { rows: [] };
+    },
+  });
+
+  const suspended = await request(app).patch('/api/admin/campaigns/campaign-1/suspend');
+  const featured = await request(app).patch('/api/admin/campaigns/campaign-1/feature');
+
+  assert.equal(suspended.status, 403);
+  assert.equal(featured.status, 403);
+  assert.equal(queryCount, 0);
+});
+
 // ---------------------------------------------------------------------------
 // Promote — only super-admin can promote
 // ---------------------------------------------------------------------------

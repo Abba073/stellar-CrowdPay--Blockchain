@@ -19,7 +19,7 @@ const {
 const cache = require("../utils/cache");
 const { sendAlert } = require("./alerting");
 const Sentry = require("@sentry/node");
-const { runWithCapturedContext } = require("../config/requestContext");
+const { captureRequestContext, runWithCapturedContext } = require("../config/requestContext");
 
 /** wallet_public_key -> stream metadata */
 const streamRegistry = new Map();
@@ -486,8 +486,9 @@ async function handlePayment(campaignId, walletPublicKey, payment) {
     // Capture the originating request context (request_id) before deferring so
     // receipt emails, webhook emits and status actions stay correlated.
     const hooks = postCommitHooks;
+    const capturedContext = captureRequestContext();
     setImmediate(() => {
-      runWithCapturedContext(() => {
+      runWithCapturedContext(capturedContext, () => {
         // Bust public caches — contribution changes raised_amount and contributor_count
         cache.invalidate(`campaigns:id:${hooks.campaignId}`);
         cache.invalidatePrefix('campaigns:list:');

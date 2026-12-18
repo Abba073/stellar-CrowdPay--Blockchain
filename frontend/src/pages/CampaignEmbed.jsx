@@ -33,7 +33,9 @@ export default function CampaignEmbed() {
     typeof window !== 'undefined' && window.location?.pathname
       ? window.location.pathname.split('/').filter(Boolean)
       : [];
-  const campaignId = params?.id || pathParts[pathParts.length - 1];
+  const fallbackCampaignId =
+    pathParts[0] === 'embed' && pathParts[1] === 'campaigns' ? pathParts[2] : null;
+  const campaignId = params?.id || fallbackCampaignId;
 
   useEffect(() => {
     if (!campaignId) {

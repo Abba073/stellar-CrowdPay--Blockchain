@@ -108,7 +108,14 @@ export default function Widget() {
           </div>
         )}
         <div style={styles.title}>{data.title}</div>
-        <div style={styles.progressTrack}>
+        <div
+          role="progressbar"
+          aria-label="Campaign fundraising progress"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={pct}
+          style={styles.progressTrack}
+        >
           <div style={{ ...styles.progressFill, width: `${pct}%` }} />
         </div>
         <div style={styles.meta}>

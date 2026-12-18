@@ -37,10 +37,10 @@ describe('Widget', () => {
     vi.unstubAllGlobals();
   });
 
-  it('renders nothing while the campaign is loading', () => {
+  it('renders a loading skeleton while the campaign is loading', () => {
     fetchMock.mockImplementation(() => new Promise(() => {}));
     const { container } = renderWidget();
-    expect(container).toBeEmptyDOMElement();
+    expect(container.querySelector('[aria-busy="true"]')).toBeInTheDocument();
   });
 
   it('fetches and renders campaign fundraising progress', async () => {
@@ -60,7 +60,9 @@ describe('Widget', () => {
     expect(await screen.findByText('Community Garden')).toBeInTheDocument();
     expect(screen.getByText(/1,500 USDC raised/i)).toBeInTheDocument();
     expect(screen.getByText(/42 contributors/i)).toBeInTheDocument();
-    expect(screen.getByText('50.0%')).toBeInTheDocument();
+    expect(
+      screen.getByRole('progressbar', { name: 'Campaign fundraising progress' })
+    ).toHaveAttribute('aria-valuenow', '50');
   });
 
   it('shows an error when the campaign cannot be found', async () => {

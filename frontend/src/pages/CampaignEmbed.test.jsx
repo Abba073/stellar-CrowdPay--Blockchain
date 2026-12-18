@@ -70,8 +70,20 @@ describe('CampaignEmbed', () => {
     expect(screen.getByText('1,500')).toBeInTheDocument();
     expect(screen.getByText('USDC')).toBeInTheDocument();
     expect(screen.getByText('50.0%')).toBeInTheDocument();
-    expect(screen.getByText(/42 backers/i)).toBeInTheDocument();
-    expect(screen.getByText(/Goal: 3,000 USDC/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        (_, element) =>
+          element?.tagName === 'SPAN' &&
+          element.textContent?.replace(/\s+/g, ' ').trim() === '42 backers'
+      )
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        (_, element) =>
+          element?.tagName === 'SPAN' &&
+          element.textContent?.replace(/\s+/g, ' ').trim() === 'Goal: 3,000 USDC'
+      )
+    ).toBeInTheDocument();
   });
 
   it('shows an error when the campaign is not found', async () => {
