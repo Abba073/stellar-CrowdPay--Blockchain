@@ -14,6 +14,7 @@ const SCOPE_OPTIONS = ['read', 'write', 'withdrawals', 'developer', 'full'];
 
 const CREDENTIAL_TIMEOUT_MS = 60000;
 const HIGH_PRIVILEGE_SCOPES = ['withdrawals', 'full'];
+const DELIVERY_PAGE_SIZE = 10;
 
 export default function Developer() {
   const { user } = useAuth();
@@ -21,6 +22,9 @@ export default function Developer() {
   const [keys, setKeys] = useState([]);
   const [hooks, setHooks] = useState([]);
   const [deliveries, setDeliveries] = useState([]);
+  const [deliverySearch, setDeliverySearch] = useState('');
+  const [deliveryStatus, setDeliveryStatus] = useState('');
+  const [deliveryPage, setDeliveryPage] = useState(0);
   const [error, setError] = useState('');
   const [newKeyLabel, setNewKeyLabel] = useState('Integration');
   const [newKeyScopes, setNewKeyScopes] = useState(['read']);
@@ -53,6 +57,10 @@ export default function Developer() {
     refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
+
+  useEffect(() => {
+    setDeliveryPage(0);
+  }, [deliverySearch, deliveryStatus]);
 
   // Auto-hide one-time credentials after a timeout
   useEffect(() => {
@@ -136,6 +144,23 @@ export default function Developer() {
   function toggleScope(sc) {
     setNewKeyScopes((cur) => (cur.includes(sc) ? cur.filter((x) => x !== sc) : [...cur, sc]));
   }
+
+  const filteredDeliveries = deliveries.filter(
+    (delivery) =>
+      (!deliveryStatus || delivery.status === deliveryStatus) &&
+      (!deliverySearch.trim() ||
+        [delivery.event_type, delivery.status, delivery.last_error, delivery.webhook_url].some(
+          (value) =>
+            String(value || '')
+              .toLowerCase()
+              .includes(deliverySearch.trim().toLowerCase())
+        ))
+  );
+  const deliveryPageCount = Math.ceil(filteredDeliveries.length / DELIVERY_PAGE_SIZE);
+  const paginatedDeliveries = filteredDeliveries.slice(
+    deliveryPage * DELIVERY_PAGE_SIZE,
+    (deliveryPage + 1) * DELIVERY_PAGE_SIZE
+  );
 
   return (
     <main
@@ -367,6 +392,34 @@ export default function Developer() {
         <h2 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: '0.75rem' }}>
           Webhook delivery log
         </h2>
+        <div
+          style={{
+            display: 'flex',
+            gap: '0.75rem',
+            flexWrap: 'wrap',
+            marginBottom: '1rem',
+          }}
+        >
+          <input
+            type="search"
+            aria-label="Search webhook deliveries"
+            placeholder="Search deliveries"
+            value={deliverySearch}
+            onChange={(e) => setDeliverySearch(e.target.value)}
+            style={{ flex: '1 1 220px' }}
+          />
+          <select
+            aria-label="Filter webhook deliveries by status"
+            value={deliveryStatus}
+            onChange={(e) => setDeliveryStatus(e.target.value)}
+            style={{ width: 'auto' }}
+          >
+            <option value="">All statuses</option>
+            <option value="success">Success</option>
+            <option value="failed">Failed</option>
+            <option value="pending">Pending</option>
+          </select>
+        </div>
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
             <thead>
@@ -382,7 +435,7 @@ export default function Developer() {
               </tr>
             </thead>
             <tbody>
-              {deliveries.map((d) => (
+              {paginatedDeliveries.map((d) => (
                 <tr key={d.id} style={{ borderBottom: '1px solid var(--color-border-lightest)' }}>
                   <td style={{ padding: '0.35rem', whiteSpace: 'nowrap' }}>
                     {new Date(d.created_at).toLocaleString()}
@@ -402,6 +455,43 @@ export default function Developer() {
             </tbody>
           </table>
         </div>
+        {deliveryPageCount > 1 && (
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '0.75rem',
+              marginTop: '0.75rem',
+            }}
+          >
+            <span style={{ fontSize: '0.82rem', color: 'var(--color-text-hint)' }}>
+              Showing {deliveryPage * DELIVERY_PAGE_SIZE + 1}–
+              {Math.min((deliveryPage + 1) * DELIVERY_PAGE_SIZE, filteredDeliveries.length)} of{' '}
+              {filteredDeliveries.length}
+            </span>
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={deliveryPage === 0}
+                onClick={() => setDeliveryPage(deliveryPage - 1)}
+                style={{ fontSize: '0.8rem', padding: '0.3rem 0.6rem', minHeight: 'auto' }}
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={deliveryPage >= deliveryPageCount - 1}
+                onClick={() => setDeliveryPage(deliveryPage + 1)}
+                style={{ fontSize: '0.8rem', padding: '0.3rem 0.6rem', minHeight: 'auto' }}
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
       </section>
     </main>
   );
