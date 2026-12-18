@@ -4,11 +4,11 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import CreateCampaign from './CreateCampaign';
 
-const api = {
+const api = vi.hoisted(() => ({
   getMe: vi.fn(),
   createCampaign: vi.fn(),
   uploadCampaignCoverImage: vi.fn(),
-};
+}));
 
 const updateUser = vi.fn();
 const mockNavigate = vi.fn();
@@ -50,7 +50,11 @@ vi.mock('react-i18next', () => ({
     t: (key, opts) =>
       key === 'createCampaign.milestoneTotal' && opts?.count !== undefined
         ? `Total: ${opts.count}`
-        : key,
+        : key === 'createCampaign.milestoneRemaining' && opts?.count !== undefined
+          ? `Remaining: ${opts.count}`
+          : key === 'createCampaign.milestoneOver' && opts?.count !== undefined
+            ? `Over by: ${opts.count}`
+            : key,
   }),
 }));
 vi.mock('react-router-dom', async () => {
@@ -94,7 +98,7 @@ async function advanceToStep3(user) {
   await screen.findByText(T.milestonePlan);
 }
 
-function addMilestone(user, { title, description, percentage }) {
+function addMilestone(user) {
   return user.click(screen.getByRole('button', { name: T.addMilestone }));
 }
 
@@ -154,7 +158,8 @@ describe('CreateCampaign', () => {
       </MemoryRouter>
     );
     expect(screen.getByTestId('kyc-prompt')).toHaveTextContent('Verify your identity first');
-    expect(screen.getByText(/current verification status: unverified/i)).toBeInTheDocument();
+    expect(screen.getByText(/current verification status:/i)).toBeInTheDocument();
+    expect(screen.getByText('unverified')).toBeInTheDocument();
   });
 
   it('renders the first step with title, goal, and asset picker', () => {
@@ -245,10 +250,11 @@ describe('CreateCampaign', () => {
         <CreateCampaign />
       </MemoryRouter>
     );
-    await advanceToStep2(user);
-
-    await user.type(screen.getByLabelText(/minimum per contribution/i), '100');
-    await user.type(screen.getByLabelText(/maximum per contribution/i), '50');
+    await fillStep1(user);
+    await user.type(screen.getByPlaceholderText('e.g. 5'), '100');
+    await user.type(screen.getByPlaceholderText('e.g. 500'), '50');
+    await user.click(screen.getByRole('button', { name: T.continueToDetails }));
+    await screen.findByText(/createCampaign\.description/);
     await user.click(screen.getByRole('button', { name: T.continueToMilestones }));
 
     expect(
@@ -263,9 +269,10 @@ describe('CreateCampaign', () => {
         <CreateCampaign />
       </MemoryRouter>
     );
-    await advanceToStep2(user);
-
-    await user.type(screen.getByLabelText(/maximum per contribution/i), '5000');
+    await fillStep1(user);
+    await user.type(screen.getByPlaceholderText('e.g. 500'), '5000');
+    await user.click(screen.getByRole('button', { name: T.continueToDetails }));
+    await screen.findByText(/createCampaign\.description/);
     await user.click(screen.getByRole('button', { name: T.continueToMilestones }));
 
     expect(
@@ -307,6 +314,31 @@ describe('CreateCampaign', () => {
       await screen.findByText(/milestone percentages must sum to exactly 100%/i)
     ).toBeInTheDocument();
     expect(api.createCampaign).not.toHaveBeenCalled();
+  });
+
+  it('shows the running total, remaining percentage, and inline release validation', async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <CreateCampaign />
+      </MemoryRouter>
+    );
+    await advanceToStep3(user);
+
+    await addMilestone(user);
+    await user.type(screen.getAllByPlaceholderText('e.g. Deliver prototype')[0], 'Prototype');
+    await user.type(screen.getAllByPlaceholderText(/explain what contributors/i)[0], 'Build it');
+    await user.type(screen.getAllByPlaceholderText('25')[0], '60');
+
+    expect(screen.getByText('Total: 60')).toBeInTheDocument();
+    expect(screen.getByText('Remaining: 40')).toBeInTheDocument();
+
+    await user.clear(screen.getAllByPlaceholderText('25')[0]);
+    await user.type(screen.getAllByPlaceholderText('25')[0], '120');
+    expect(
+      await screen.findByText(/release percentage must be greater than zero and no more than 100/i)
+    ).toBeInTheDocument();
+    expect(screen.getAllByPlaceholderText('25')[0]).toHaveAttribute('aria-invalid', 'true');
   });
 
   it('requires milestone titles and descriptions', async () => {
@@ -403,7 +435,9 @@ describe('CreateCampaign', () => {
     await advanceToStep2(user);
 
     const file = new File(['x'], 'cover.gif', { type: 'image/gif' });
-    await user.upload(screen.getByLabelText(/createCampaign\.coverImage/), file);
+    fireEvent.change(screen.getByLabelText(/createCampaign\.coverImage/), {
+      target: { files: [file] },
+    });
 
     expect(await screen.findByText(/cover image must be jpg, png, or webp/i)).toBeInTheDocument();
   });

@@ -178,6 +178,8 @@
     "back": "Retour",
     "milestonePlan": "Plan de jalons",
     "milestoneTotal": "Total : {{count}} %",
+    "milestoneRemaining": "Restant : {{count}} %",
+    "milestoneOver": "Dépassement : {{count}} %",
     "milestoneHelp": "Les jalons sont facultatifs. Si vous en ajoutez, définissez entre 1 et 10 points de déblocage et assurez-vous que les pourcentages totalisent exactement 100.",
     "noMilestones": "Aucun jalon ajouté pour le moment. Les campagnes héritées peuvent encore utiliser le flux de retrait unique existant.",
     "milestone": "Jalon {{count}}",
