@@ -303,6 +303,8 @@ describe('api methods existence and contract', () => {
     'listWebhookDeliveries',
     'deleteWebhook',
     'getNotifications',
+    'getNotificationPreferences',
+    'updateNotificationPreferences',
     'markNotificationRead',
     'markAllNotificationsRead',
   ];
@@ -330,5 +332,12 @@ describe('api methods existence and contract', () => {
 
     await api.getNotifications();
     expect(fetchFn.mock.calls[4][0]).toMatch(/\/api\/notifications$/);
+
+    await api.getNotificationPreferences();
+    expect(fetchFn.mock.calls[5][0]).toMatch(/\/api\/notifications\/preferences$/);
+
+    await api.updateNotificationPreferences({ system: false });
+    expect(fetchFn.mock.calls[6][0]).toMatch(/\/api\/notifications\/preferences$/);
+    expect(fetchFn.mock.calls[6][1]).toMatchObject({ method: 'PUT' });
   });
 });

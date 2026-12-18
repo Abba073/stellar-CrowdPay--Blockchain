@@ -121,16 +121,21 @@ export default function Dashboard() {
     );
   }
   if (!user) {
-    return (
-      <Navigate
-        to="/login"
-        replace
-        state={{ from: location.pathname + location.search }}
-      />
-    );
+    return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
   }
 
   const loading = activeTab === 'campaigns' ? loadingCampaigns : loadingContributions;
+  const activeContributionCampaigns = new Set(
+    contributions.filter((row) => row.campaign_status === 'active').map((row) => row.campaign_id)
+  ).size;
+  const backedByAsset = contributions.reduce((totals, row) => {
+    const asset = row.asset || 'Unknown';
+    totals[asset] = (totals[asset] || 0) + Number(row.amount || 0);
+    return totals;
+  }, {});
+  const backedSummary = Object.entries(backedByAsset)
+    .map(([asset, amount]) => `${amount.toLocaleString()} ${asset}`)
+    .join(' · ');
 
   return (
     <main className="container" style={{ paddingTop: '2rem', paddingBottom: '3rem' }}>
@@ -221,12 +226,7 @@ export default function Dashboard() {
       {error && <p className="alert alert--error">{error}</p>}
 
       {activeTab === 'campaigns' && (
-        <section
-          id="panel-campaigns"
-          role="tabpanel"
-          aria-labelledby="tab-campaigns"
-          tabIndex={0}
-        >
+        <section id="panel-campaigns" role="tabpanel" aria-labelledby="tab-campaigns" tabIndex={0}>
           {loading ? (
             <p style={{ color: 'var(--color-text-hint)' }}>Loading your campaigns...</p>
           ) : !isCreator ? (
@@ -305,6 +305,7 @@ export default function Dashboard() {
                 </Link>
               </div>
 
+              <h2 style={{ fontSize: '1.05rem', marginBottom: '0.75rem' }}>Recent activity</h2>
               {campaigns.length === 0 ? (
                 <p className="alert alert--info">
                   No campaigns yet. Create your first campaign to get started.
@@ -413,61 +414,86 @@ export default function Dashboard() {
               .
             </p>
           ) : (
-            <div style={{ display: 'grid', gap: '0.75rem' }}>
-              {contributions.map((row) => {
-                const conversionLabel = formatConversionRate(row);
-                return (
-                  <div key={row.id} className="campaign-card">
-                    <div
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        gap: '0.5rem',
-                        flexWrap: 'wrap',
-                        alignItems: 'center',
-                      }}
-                    >
-                      <Link
-                        to={`/campaigns/${row.campaign_id}`}
-                        style={{ color: 'var(--color-accent)', fontWeight: 700 }}
-                      >
-                        {row.campaign_title}
-                      </Link>
-                      <CampaignStatusBadge status={row.campaign_status} />
-                    </div>
-                    <div style={{ marginTop: '0.35rem', fontSize: '0.9rem' }}>
-                      {Number(row.amount).toLocaleString()} {row.asset}
-                      {' • '}
-                      {new Date(row.created_at).toLocaleString()}
-                    </div>
-                    {conversionLabel && (
+            <>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))',
+                  gap: '0.75rem',
+                  marginBottom: '1rem',
+                }}
+              >
+                <div className="campaign-card">
+                  <strong>{contributions.length}</strong>
+                  <div>Contributions</div>
+                </div>
+                <div className="campaign-card">
+                  <strong>{backedSummary || '0'}</strong>
+                  <div>Total backed</div>
+                </div>
+                <div className="campaign-card">
+                  <strong>{activeContributionCampaigns}</strong>
+                  <div>Active campaigns</div>
+                </div>
+              </div>
+
+              <h2 style={{ fontSize: '1.05rem', marginBottom: '0.75rem' }}>Recent activity</h2>
+              <div style={{ display: 'grid', gap: '0.75rem' }}>
+                {contributions.map((row) => {
+                  const conversionLabel = formatConversionRate(row);
+                  return (
+                    <div key={row.id} className="campaign-card">
                       <div
                         style={{
-                          marginTop: '0.25rem',
-                          fontSize: '0.85rem',
-                          color: 'var(--color-text-hint)',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          gap: '0.5rem',
+                          flexWrap: 'wrap',
+                          alignItems: 'center',
                         }}
                       >
-                        Conversion rate: {conversionLabel}
+                        <Link
+                          to={`/campaigns/${row.campaign_id}`}
+                          style={{ color: 'var(--color-accent)', fontWeight: 700 }}
+                        >
+                          {row.campaign_title}
+                        </Link>
+                        <CampaignStatusBadge status={row.campaign_status} />
                       </div>
-                    )}
-                    <a
-                      href={stellarExpertTxUrl(row.tx_hash)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      style={{
-                        marginTop: '0.35rem',
-                        display: 'inline-block',
-                        color: 'var(--color-accent)',
-                        fontSize: '0.9rem',
-                      }}
-                    >
-                      View transaction
-                    </a>
-                  </div>
-                );
-              })}
-            </div>
+                      <div style={{ marginTop: '0.35rem', fontSize: '0.9rem' }}>
+                        {Number(row.amount).toLocaleString()} {row.asset}
+                        {' • '}
+                        {new Date(row.created_at).toLocaleString()}
+                      </div>
+                      {conversionLabel && (
+                        <div
+                          style={{
+                            marginTop: '0.25rem',
+                            fontSize: '0.85rem',
+                            color: 'var(--color-text-hint)',
+                          }}
+                        >
+                          Conversion rate: {conversionLabel}
+                        </div>
+                      )}
+                      <a
+                        href={stellarExpertTxUrl(row.tx_hash)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{
+                          marginTop: '0.35rem',
+                          display: 'inline-block',
+                          color: 'var(--color-accent)',
+                          fontSize: '0.9rem',
+                        }}
+                      >
+                        View transaction
+                      </a>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
           )}
         </section>
       )}

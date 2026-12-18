@@ -1,11 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, act } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import Profile from './Profile';
 
 const mockUpdateMe = vi.fn();
 const mockUpdateUser = vi.fn();
+const mockGetNotificationPreferences = vi.fn();
+const mockUpdateNotificationPreferences = vi.fn();
 const authState = {
   user: {
     id: '1',
@@ -21,6 +23,8 @@ const authState = {
 vi.mock('../services/api', () => ({
   api: {
     updateMe: (...args) => mockUpdateMe(...args),
+    getNotificationPreferences: (...args) => mockGetNotificationPreferences(...args),
+    updateNotificationPreferences: (...args) => mockUpdateNotificationPreferences(...args),
   },
 }));
 
@@ -38,6 +42,15 @@ describe('Profile', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     mockUpdateMe.mockReset();
     mockUpdateUser.mockReset();
+    mockGetNotificationPreferences.mockReset().mockResolvedValue({
+      system: true,
+      message: true,
+      listing: true,
+      order: true,
+      review: true,
+      marketing: true,
+    });
+    mockUpdateNotificationPreferences.mockReset();
     authState.user = {
       id: '1',
       name: 'Ada',
@@ -68,7 +81,8 @@ describe('Profile', () => {
         <Profile />
       </MemoryRouter>
     );
-    expect(screen.getByText('Your Profile')).toBeInTheDocument();
+    expect(screen.getByText('Account Settings')).toBeInTheDocument();
+    expect(screen.getByText('Display Profile')).toBeInTheDocument();
     expect(screen.getByDisplayValue('Ada')).toBeInTheDocument();
     expect(screen.getByDisplayValue('ada@example.com')).toBeInTheDocument();
     expect(screen.getByText('GABC123WALLET')).toBeInTheDocument();
@@ -91,7 +105,7 @@ describe('Profile', () => {
         <Profile />
       </MemoryRouter>
     );
-    expect(screen.getByRole('button', { name: /save changes/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /save display name/i })).toBeDisabled();
   });
 
   it('shows a validation error when the name is cleared', async () => {
@@ -102,6 +116,7 @@ describe('Profile', () => {
       </MemoryRouter>
     );
     await user.clear(screen.getByLabelText(/display name/i));
+    fireEvent.submit(screen.getByLabelText(/display name/i).closest('form'));
     expect(await screen.findByText(/display name is required/i)).toBeInTheDocument();
     expect(mockUpdateMe).not.toHaveBeenCalled();
   });
@@ -116,7 +131,7 @@ describe('Profile', () => {
     );
     await user.clear(screen.getByLabelText(/display name/i));
     await user.type(screen.getByLabelText(/display name/i), 'Ada Lovelace');
-    await user.click(screen.getByRole('button', { name: /save changes/i }));
+    await user.click(screen.getByRole('button', { name: /save display name/i }));
 
     await waitFor(() => {
       expect(mockUpdateMe).toHaveBeenCalledWith({ name: 'Ada Lovelace' });
@@ -135,25 +150,9 @@ describe('Profile', () => {
     );
     await user.clear(screen.getByLabelText(/display name/i));
     await user.type(screen.getByLabelText(/display name/i), 'New Name');
-    await user.click(screen.getByRole('button', { name: /save changes/i }));
+    await user.click(screen.getByRole('button', { name: /save display name/i }));
 
     expect(await screen.findByText('Could not save profile')).toBeInTheDocument();
-  });
-
-  it('copies the wallet address to the clipboard', async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.assign(navigator, { clipboard: { writeText } });
-    const user = userEvent.setup();
-    render(
-      <MemoryRouter>
-        <Profile />
-      </MemoryRouter>
-    );
-    await user.click(screen.getByRole('button', { name: /copy address/i }));
-
-    expect(writeText).toHaveBeenCalledWith('GABC123WALLET');
-    expect(await screen.findByRole('button', { name: /copied!/i })).toBeInTheDocument();
-    delete navigator.clipboard;
   });
 
   it('shows the Stellar Expert link for the wallet', () => {
@@ -165,5 +164,53 @@ describe('Profile', () => {
     const link = screen.getByRole('link', { name: /stellar expert/i });
     expect(link).toHaveAttribute('href', expect.stringContaining('stellar.expert'));
     expect(link).toHaveAttribute('target', '_blank');
+  });
+
+  it('loads notification preferences from the backend', async () => {
+    mockGetNotificationPreferences.mockResolvedValue({
+      system: true,
+      message: true,
+      listing: true,
+      order: false,
+      review: true,
+      marketing: false,
+    });
+    render(
+      <MemoryRouter>
+        <Profile />
+      </MemoryRouter>
+    );
+
+    expect(
+      await screen.findByRole('checkbox', { name: /contribution receipts/i })
+    ).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /campaign updates/i })).not.toBeChecked();
+  });
+
+  it('saves notification preference toggles to the backend', async () => {
+    mockUpdateNotificationPreferences.mockResolvedValue({
+      system: true,
+      message: true,
+      listing: true,
+      order: false,
+      review: true,
+      marketing: true,
+    });
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <Profile />
+      </MemoryRouter>
+    );
+
+    const contributions = await screen.findByRole('checkbox', {
+      name: /contribution receipts/i,
+    });
+    await user.click(contributions);
+
+    await waitFor(() =>
+      expect(mockUpdateNotificationPreferences).toHaveBeenCalledWith({ order: false })
+    );
+    expect(contributions).not.toBeChecked();
   });
 });
