@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
+import { getEmbedOptions } from '../lib/embedOptions';
+import { markdownToHtml } from '../lib/markdown';
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
 const BASE_URL = import.meta.env.VITE_API_URL || `${API_BASE_URL}/api`;
@@ -22,6 +24,8 @@ function postToParent(message) {
 
 export default function CampaignEmbed() {
   const params = useParams();
+  const options = getEmbedOptions(window.location.search, 'Back this campaign');
+  const displayStyles = getCampaignEmbedStyles(options);
   const [campaign, setCampaign] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -33,7 +37,9 @@ export default function CampaignEmbed() {
     typeof window !== 'undefined' && window.location?.pathname
       ? window.location.pathname.split('/').filter(Boolean)
       : [];
-  const campaignId = params?.id || pathParts[pathParts.length - 1];
+  const campaignId =
+    params?.id ||
+    (pathParts[pathParts.length - 2] === 'campaigns' ? pathParts[pathParts.length - 1] : undefined);
 
   useEffect(() => {
     if (!campaignId) {
@@ -173,7 +179,7 @@ export default function CampaignEmbed() {
 
   if (loading) {
     return (
-      <div style={styles.container}>
+      <div style={displayStyles.container}>
         <div style={styles.skeleton} />
         <div style={styles.skeletonShort} />
         <div style={styles.skeletonBar} />
@@ -183,7 +189,7 @@ export default function CampaignEmbed() {
 
   if (error || !campaign) {
     return (
-      <div style={styles.container}>
+      <div style={displayStyles.container}>
         <p style={styles.error}>{error || 'Campaign not found'}</p>
       </div>
     );
@@ -198,24 +204,29 @@ export default function CampaignEmbed() {
   const backerCount = Number(campaign.backer_count) || 0;
 
   return (
-    <div style={styles.container}>
+    <div style={displayStyles.container}>
       {isLive && <span style={styles.liveIndicator} title="Live updates active" />}
 
-      <h1 style={styles.title}>{campaign.title}</h1>
+      <h1 style={displayStyles.title}>{campaign.title}</h1>
 
-      {campaign.description && <p style={styles.description}>{campaign.description}</p>}
+      {campaign.description && (
+        <p
+          style={displayStyles.description}
+          dangerouslySetInnerHTML={{ __html: markdownToHtml(campaign.description) }}
+        />
+      )}
 
-      <div style={styles.progressSection}>
+      <div style={displayStyles.progressSection}>
         <div style={styles.amounts}>
           <div>
-            <span style={styles.raisedAmount}>{raisedAmount.toLocaleString()}</span>
+            <span style={displayStyles.raisedAmount}>{raisedAmount.toLocaleString()}</span>
             <span style={styles.asset}>{campaign.asset_type}</span>
             <span style={styles.label}> raised</span>
           </div>
-          <div style={styles.target}>{progressPct.toFixed(1)}%</div>
+          <div style={displayStyles.target}>{progressPct.toFixed(1)}%</div>
         </div>
 
-        <div style={styles.progressBar}>
+        <div style={displayStyles.progressBar}>
           <div
             style={{
               ...styles.progressFill,
@@ -224,7 +235,7 @@ export default function CampaignEmbed() {
           />
         </div>
 
-        <div style={styles.stats}>
+        <div style={displayStyles.stats}>
           <span>
             <strong>{backerCount}</strong> backer{backerCount !== 1 ? 's' : ''}
           </span>
@@ -238,13 +249,13 @@ export default function CampaignEmbed() {
         href={campaign.contribution_url}
         target="_blank"
         rel="noopener noreferrer"
-        style={styles.ctaButton}
+        style={displayStyles.ctaButton}
         onClick={() => {
           // Notify parent that user clicked (for analytics tracking)
           postToParent({ type: 'cta_click', campaignId: campaign.id });
         }}
       >
-        Back this campaign
+        {options.cta}
       </a>
     </div>
   );
@@ -375,6 +386,46 @@ const styles = {
     padding: '1rem',
   },
 };
+
+const themeStyles = {
+  light: {},
+  dark: {
+    container: { background: '#111827' },
+    title: { color: '#f9fafb' },
+    description: { color: '#d1d5db' },
+    raisedAmount: { color: '#f9fafb' },
+    label: { color: '#9ca3af' },
+    progressBar: { background: '#374151' },
+    stats: { color: '#9ca3af' },
+  },
+};
+
+const sizeStyles = {
+  small: {
+    container: { padding: '0.65rem' },
+    title: { fontSize: '0.95rem' },
+    description: { fontSize: '0.75rem' },
+    ctaButton: { padding: '0.55rem', fontSize: '0.85rem' },
+  },
+  medium: {},
+  large: {
+    container: { padding: '1.25rem' },
+    title: { fontSize: '1.35rem' },
+    description: { fontSize: '1rem' },
+    ctaButton: { padding: '1rem', fontSize: '1.05rem' },
+  },
+};
+
+function getCampaignEmbedStyles({ theme, size }) {
+  const themeOverrides = themeStyles[theme];
+  const sizeOverrides = sizeStyles[size];
+
+  return Object.fromEntries(
+    Object.keys(styles)
+      .filter((key) => styles[key] && typeof styles[key] === 'object')
+      .map((key) => [key, { ...styles[key], ...themeOverrides[key], ...sizeOverrides[key] }])
+  );
+}
 
 // Add pulse animation
 const styleSheet = document.createElement('style');

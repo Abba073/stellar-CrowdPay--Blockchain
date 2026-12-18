@@ -70,8 +70,38 @@ describe('CampaignEmbed', () => {
     expect(screen.getByText('1,500')).toBeInTheDocument();
     expect(screen.getByText('USDC')).toBeInTheDocument();
     expect(screen.getByText('50.0%')).toBeInTheDocument();
-    expect(screen.getByText(/42 backers/i)).toBeInTheDocument();
-    expect(screen.getByText(/Goal: 3,000 USDC/i)).toBeInTheDocument();
+    expect(screen.getByText((_, node) => node.textContent === '42 backers')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        (_, node) => node.textContent.replace(/\s+/g, ' ').trim() === 'Goal: 3,000 USDC'
+      )
+    ).toBeInTheDocument();
+  });
+
+  it('renders campaign markdown while keeping raw HTML inert', async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        ...campaignPayload,
+        description: '**Community garden**\n<script>alert(1)</script><img src=x onerror=alert(1)>',
+      }),
+    });
+    setPath('/embed/campaigns/7');
+    const { container } = render(<CampaignEmbed />);
+
+    expect(await screen.findByText('Community garden')).toHaveProperty('tagName', 'STRONG');
+    expect(container.querySelector('script, img')).toBeNull();
+    expect(container.textContent).toContain('<script>alert(1)</script>');
+  });
+
+  it('applies theme, size, and CTA query options', async () => {
+    fetchMock.mockResolvedValue({ ok: true, json: async () => campaignPayload });
+    setPath('/embed/campaigns/7?theme=dark&size=large&cta=Support%20this%20campaign');
+    const { container } = render(<CampaignEmbed />);
+
+    const cta = await screen.findByRole('link', { name: 'Support this campaign' });
+    expect(cta).toHaveStyle({ padding: '1rem' });
+    expect(container.firstChild).toHaveStyle({ background: 'rgb(17, 24, 39)' });
   });
 
   it('shows an error when the campaign is not found', async () => {

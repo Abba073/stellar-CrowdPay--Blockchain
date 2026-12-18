@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useLocation, useParams } from 'react-router-dom';
+import { getEmbedOptions } from '../lib/embedOptions';
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
 const BASE_URL = `${API_BASE_URL}/api`;
@@ -10,6 +11,9 @@ function isDocumentVisible() {
 
 export default function Widget() {
   const { id } = useParams();
+  const { search } = useLocation();
+  const options = getEmbedOptions(search, 'Fund on CrowdPay ->');
+  const displayStyles = getWidgetStyles(options);
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
 
@@ -75,16 +79,16 @@ export default function Widget() {
 
   if (error && !data) {
     return (
-      <div style={styles.shell}>
-        <div style={{ ...styles.card, ...styles.error }}>{error}</div>
+      <div style={displayStyles.shell}>
+        <div style={{ ...displayStyles.card, ...styles.error }}>{error}</div>
       </div>
     );
   }
 
   if (!data) {
     return (
-      <div style={styles.shell} aria-busy="true" aria-label="Loading campaign">
-        <div style={styles.card}>
+      <div style={displayStyles.shell} aria-busy="true" aria-label="Loading campaign">
+        <div style={displayStyles.card}>
           <div style={{ ...styles.skeleton, height: '16px', width: '60%', marginBottom: '0.6rem' }} />
           <div style={{ ...styles.skeleton, height: '8px', marginBottom: '0.6rem' }} />
           <div style={{ ...styles.skeleton, height: '12px', width: '45%', marginBottom: '0.5rem' }} />
@@ -100,18 +104,18 @@ export default function Widget() {
   const contributorCount = Number(data.contributor_count) || 0;
 
   return (
-    <div style={styles.shell}>
-      <div style={styles.card}>
+    <div style={displayStyles.shell}>
+      <div style={displayStyles.card}>
         {error && (
           <div role="alert" style={styles.banner}>
             {error}
           </div>
         )}
-        <div style={styles.title}>{data.title}</div>
-        <div style={styles.progressTrack}>
+        <div style={displayStyles.title}>{data.title}</div>
+        <div style={displayStyles.progressTrack}>
           <div style={{ ...styles.progressFill, width: `${pct}%` }} />
         </div>
-        <div style={styles.meta}>
+        <div style={displayStyles.meta}>
           {raisedAmount.toLocaleString()} {data.asset_type} raised
           {' · '}
           {contributorCount} contributor{contributorCount !== 1 ? 's' : ''}
@@ -120,9 +124,9 @@ export default function Widget() {
           href={`${window.location.origin}/campaigns/${encodeURIComponent(id)}`}
           target="_blank"
           rel="noopener noreferrer"
-          style={styles.link}
+          style={displayStyles.link}
         >
-          Fund on CrowdPay -&gt;
+          {options.cta}
         </a>
       </div>
     </div>
@@ -205,3 +209,42 @@ const styles = {
     fontSize: '0.85rem',
   },
 };
+
+function getWidgetStyles({ theme, size }) {
+  const dark = theme === 'dark';
+  const large = size === 'large';
+  const small = size === 'small';
+
+  return {
+    shell: {
+      ...styles.shell,
+      background: dark ? '#111827' : styles.shell.background,
+      padding: small ? '0.25rem' : large ? '1rem' : styles.shell.padding,
+    },
+    card: {
+      ...styles.card,
+      minHeight: small ? '88px' : large ? '128px' : styles.card.minHeight,
+      padding: small ? '0.5rem' : large ? '1rem' : styles.card.padding,
+      borderColor: dark ? '#374151' : styles.card.borderColor,
+      background: dark ? '#111827' : styles.card.background,
+    },
+    title: {
+      ...styles.title,
+      color: dark ? '#f9fafb' : styles.title.color,
+      fontSize: small ? '0.85rem' : large ? '1.1rem' : styles.title.fontSize,
+    },
+    progressTrack: {
+      ...styles.progressTrack,
+      background: dark ? '#374151' : styles.progressTrack.background,
+    },
+    meta: {
+      ...styles.meta,
+      color: dark ? '#d1d5db' : styles.meta.color,
+    },
+    link: {
+      ...styles.link,
+      color: dark ? '#c4b5fd' : styles.link.color,
+      fontSize: small ? '0.68rem' : large ? '0.85rem' : styles.link.fontSize,
+    },
+  };
+}
