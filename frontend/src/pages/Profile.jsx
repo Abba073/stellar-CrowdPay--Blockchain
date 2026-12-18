@@ -12,6 +12,22 @@ const DEFAULT_NOTIFICATIONS = {
   securityAlerts: true,
 };
 
+const NOTIFICATION_PREFERENCE_KEYS = {
+  contributions: 'order',
+  milestones: 'listing',
+  campaignUpdates: 'marketing',
+  securityAlerts: 'system',
+};
+
+function notificationPreferencesFromApi(prefs = {}) {
+  return Object.fromEntries(
+    Object.entries(NOTIFICATION_PREFERENCE_KEYS).map(([uiKey, apiKey]) => [
+      uiKey,
+      prefs[apiKey] ?? DEFAULT_NOTIFICATIONS[uiKey],
+    ])
+  );
+}
+
 export default function Profile() {
   const { user, ready, updateUser } = useAuth();
   const [name, setName] = useState('');
@@ -44,6 +60,8 @@ export default function Profile() {
     }
   });
   const [notifSuccess, setNotifSuccess] = useState('');
+  const [notifError, setNotifError] = useState('');
+  const [notifSaving, setNotifSaving] = useState(false);
 
   useEffect(() => {
     if (user) {
@@ -51,6 +69,27 @@ export default function Profile() {
       setNewEmail(user.email || '');
     }
   }, [user]);
+
+  useEffect(() => {
+    if (!user) return undefined;
+    let active = true;
+    api
+      .getNotificationPreferences()
+      .then((prefs) => {
+        if (!active) return;
+        const mapped = notificationPreferencesFromApi(prefs);
+        setNotifications(mapped);
+        localStorage.setItem('cp_notification_preferences', JSON.stringify(mapped));
+      })
+      .catch((err) => {
+        if (active) {
+          setNotifError(err.message || 'Could not load notification preferences');
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
 
   if (!ready) {
     return (
@@ -137,15 +176,23 @@ export default function Profile() {
     }
   };
 
-  const handleToggleNotification = (key) => {
-    const updated = { ...notifications, [key]: !notifications[key] };
-    setNotifications(updated);
+  const handleToggleNotification = async (key) => {
+    const apiKey = NOTIFICATION_PREFERENCE_KEYS[key];
+    const nextValue = !notifications[key];
+    setNotifSaving(true);
+    setNotifError('');
+    setNotifSuccess('');
     try {
+      const prefs = await api.updateNotificationPreferences({ [apiKey]: nextValue });
+      const updated = notificationPreferencesFromApi(prefs);
+      setNotifications(updated);
       localStorage.setItem('cp_notification_preferences', JSON.stringify(updated));
       setNotifSuccess('Notification preferences saved');
       setTimeout(() => setNotifSuccess(''), 2500);
-    } catch {
-      // ignore storage errors
+    } catch (err) {
+      setNotifError(err.message || 'Could not save notification preferences');
+    } finally {
+      setNotifSaving(false);
     }
   };
 
@@ -299,6 +346,7 @@ export default function Profile() {
         </p>
 
         {notifSuccess && <p className="alert alert--success" style={{ marginBottom: '1rem' }}>{notifSuccess}</p>}
+        {notifError && <p className="alert alert--error" style={{ marginBottom: '1rem' }}>{notifError}</p>}
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
           <label style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', cursor: 'pointer' }}>
@@ -306,6 +354,7 @@ export default function Profile() {
               type="checkbox"
               checked={notifications.contributions}
               onChange={() => handleToggleNotification('contributions')}
+              disabled={notifSaving}
             />
             <div>
               <div style={{ fontWeight: 600, fontSize: '0.95rem' }}>Contribution receipts</div>
@@ -318,6 +367,7 @@ export default function Profile() {
               type="checkbox"
               checked={notifications.milestones}
               onChange={() => handleToggleNotification('milestones')}
+              disabled={notifSaving}
             />
             <div>
               <div style={{ fontWeight: 600, fontSize: '0.95rem' }}>Milestone progress</div>
@@ -330,6 +380,7 @@ export default function Profile() {
               type="checkbox"
               checked={notifications.campaignUpdates}
               onChange={() => handleToggleNotification('campaignUpdates')}
+              disabled={notifSaving}
             />
             <div>
               <div style={{ fontWeight: 600, fontSize: '0.95rem' }}>Campaign updates</div>
@@ -342,6 +393,7 @@ export default function Profile() {
               type="checkbox"
               checked={notifications.securityAlerts}
               onChange={() => handleToggleNotification('securityAlerts')}
+              disabled={notifSaving}
             />
             <div>
               <div style={{ fontWeight: 600, fontSize: '0.95rem' }}>Security alerts</div>
