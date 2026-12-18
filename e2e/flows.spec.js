@@ -123,3 +123,113 @@ test.describe('Auth negative paths', () => {
     await expect(page).toHaveURL(/\/login/);
   });
 });
+
+test.describe('Auth lifecycle', () => {
+  test('register, log out, and log back in', async ({ page }) => {
+    const email = `e2e-auth-${Date.now()}@example.com`;
+    const user = { id: 'e2e-auth-user', name: 'E2E Auth User', email, role: 'contributor' };
+
+    await page.route('**/api/auth/register', async (route) => {
+      expect(route.request().postDataJSON()).toMatchObject({
+        name: user.name,
+        email,
+        password: 'Password1',
+      });
+      await route.fulfill({
+        status: 201,
+        contentType: 'application/json',
+        body: JSON.stringify({ user }),
+      });
+    });
+    await page.route('**/api/auth/login', async (route) => {
+      expect(route.request().postDataJSON()).toMatchObject({ email, password: 'Password1' });
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ user }),
+      });
+    });
+    await page.route('**/api/auth/logout', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ message: 'Logged out' }),
+      })
+    );
+
+    await page.goto('/register');
+    await page.getByPlaceholder('Full name').fill(user.name);
+    await page.getByPlaceholder('Email').fill(email);
+    await page.getByPlaceholder('Password').fill('Password1');
+    await page.getByLabel(/confirm password/i).fill('Password1');
+    await page.getByTestId('register-submit').click();
+
+    await expect(page).toHaveURL(/\/($|\?)/);
+    await expect(page.getByRole('button', { name: /log out|logout/i })).toBeVisible();
+    await page.getByRole('button', { name: /log out|logout/i }).click();
+    await expect(page.getByRole('link', { name: /log in/i })).toBeVisible();
+
+    await page.goto('/login');
+    await page.getByPlaceholder('Email').fill(email);
+    await page.getByPlaceholder('Password').fill('Password1');
+    await page.getByRole('button', { name: /log in/i }).click();
+
+    await expect(page).toHaveURL(/\/($|\?)/);
+    await expect(page.getByRole('button', { name: /log out|logout/i })).toBeVisible();
+  });
+});
+
+test.describe('Campaign draft and submit flow (mocked Stellar)', () => {
+  test('submits a campaign draft without calling the live Stellar service', async ({ page }) => {
+    const creator = {
+      id: 'e2e-campaign-creator',
+      name: 'E2E Creator',
+      email: 'e2e-creator@example.com',
+      role: 'creator',
+      kyc_status: 'verified',
+      kyc_required_for_campaigns: false,
+    };
+    const title = `E2E Draft Campaign ${Date.now()}`;
+    let submittedCampaign;
+
+    await page.addInitScript((user) => {
+      localStorage.setItem('cp_user', JSON.stringify(user));
+    }, creator);
+    await page.route('**/api/users/me', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(creator),
+      })
+    );
+    await page.route('**/api/campaigns', async (route) => {
+      if (route.request().method() !== 'POST') {
+        await route.continue();
+        return;
+      }
+
+      submittedCampaign = route.request().postDataJSON();
+      await route.fulfill({
+        status: 201,
+        contentType: 'application/json',
+        body: JSON.stringify({ id: 'mock-campaign-123', title }),
+      });
+    });
+
+    await page.goto('/campaigns/new');
+    await page.getByLabel(/campaign title|title/i).fill(title);
+    await page.getByLabel(/fundraising goal|target amount/i).fill('500');
+    await page.getByRole('button', { name: /continue to details/i }).click();
+    await page.getByLabel(/description/i).fill('A draft campaign submitted in Playwright.');
+    await page.getByRole('button', { name: /continue to milestones/i }).click();
+    await page.getByRole('button', { name: /launch campaign/i }).click();
+
+    await expect.poll(() => submittedCampaign).toMatchObject({
+      title,
+      description: 'A draft campaign submitted in Playwright.',
+      target_amount: '500',
+      asset_type: 'USDC',
+    });
+    await expect(page).toHaveURL(/\/campaigns\/mock-campaign-123$/);
+  });
+});
