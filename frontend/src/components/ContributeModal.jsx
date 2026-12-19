@@ -18,6 +18,7 @@ export default function ContributeModal({
 }) {
   const { t } = useTranslation();
   const [amount, setAmount] = useState('');
+  const destAmount = amount.trim();
   const [sendAsset, setSendAsset] = useState(campaign.asset_type);
   const [paymentMethod, setPaymentMethod] = useState(
     guestFreighterMode ? 'freighter' : 'custodial'
@@ -77,7 +78,6 @@ export default function ContributeModal({
   const effectiveSendAsset =
     paymentMethod === 'anchor' ? selectedAnchor?.asset?.code || campaign.asset_type : sendAsset;
   const isPathPayment = effectiveSendAsset !== campaign.asset_type;
-  const destAmount = amount.trim();
 
   // Authoritative cumulative contribution total for the current user, returned
   // by the backend on the campaign payload. The per-user limit is enforced

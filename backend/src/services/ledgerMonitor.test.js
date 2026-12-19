@@ -34,6 +34,13 @@ function buildLedgerMonitor(mockQuery) {
     '../config/database': mockDb,
     '../config/stellar': { server: {} },
     './stellarService': { getCampaignBalance: async () => ({}) },
+    './emailService': { sendContributionReceipt: async () => {} },
+    '../utils/cache': { invalidate: () => {}, invalidatePrefix: () => {} },
+    './alerting': { sendAlert: async () => {} },
+    '@sentry/node': {
+      withScope: (callback) => callback({ setTag: () => {}, setExtra: () => {} }),
+      captureException: () => {},
+    },
     './webhookDispatcher': {
       emitWebhookEventForUser: async () => {},
       emitWebhookEventForCampaign: async () => {},
@@ -165,6 +172,73 @@ test('handlePayment binds exactly as many params as INSERT placeholders and pers
   assert.equal(insert.params[15], 'Ada');
 });
 
+test('handlePayment records path payment source and conversion details', async () => {
+  let insert;
+  const mockQuery = async (text, params) => {
+    if (text.includes('SELECT status FROM campaigns')) return { rows: [{ status: 'active' }] };
+    if (text.includes('SELECT id FROM contributions WHERE tx_hash')) return { rows: [] };
+    if (text.includes('SELECT metadata FROM stellar_transactions')) return { rows: [{ metadata: {} }] };
+    if (text.includes('SELECT creator_id FROM campaigns')) return { rows: [{ creator_id: 'user-creator' }] };
+    if (text.includes('INSERT INTO contributions')) {
+      insert = { text, params };
+      return { rows: [{ id: 'contrib-path' }] };
+    }
+    if (text.includes('SELECT raised_amount FROM campaigns')) return { rows: [{ raised_amount: '10' }] };
+    return { rows: [] };
+  };
+
+  const { ledgerMonitor } = buildLedgerMonitor(mockQuery);
+  await ledgerMonitor.handlePayment('camp-1', 'GWALLET', {
+    to: 'GWALLET',
+    from: 'GFROM',
+    type: 'path_payment_strict_receive',
+    asset_type: 'credit_alphanum4',
+    asset_code: 'USDC',
+    amount: '10',
+    source_asset_type: 'native',
+    source_amount: '20',
+    transaction_hash: 'txhash-path',
+    path: [
+      { asset_type: 'native' },
+      { asset_type: 'credit_alphanum4', asset_code: 'EURC' },
+    ],
+  });
+
+  assert.equal(insert.params[3], 'USDC');
+  assert.equal(insert.params[8], 'path_payment_strict_receive');
+  assert.equal(insert.params[9], 20);
+  assert.equal(insert.params[10], 'XLM');
+  assert.equal(insert.params[11], 0.5);
+  assert.equal(insert.params[12], JSON.stringify(['XLM', 'EURC']));
+  assert.equal(insert.params[13], 'txhash-path');
+});
+
+test('handlePayment ignores a transaction hash that is already indexed', async () => {
+  const queries = [];
+  const mockQuery = async (text) => {
+    queries.push(text);
+    if (text.includes('SELECT status FROM campaigns')) return { rows: [{ status: 'active' }] };
+    if (text.includes('SELECT id FROM contributions WHERE tx_hash')) {
+      return { rows: [{ id: 'existing-contribution' }] };
+    }
+    return { rows: [] };
+  };
+
+  const { ledgerMonitor, updates } = buildLedgerMonitor(mockQuery);
+  await ledgerMonitor.handlePayment('camp-1', 'GWALLET', {
+    to: 'GWALLET',
+    from: 'GFROM',
+    type: 'payment',
+    asset_type: 'native',
+    amount: '1',
+    transaction_hash: 'txhash-existing',
+  });
+
+  assert.equal(queries.some((text) => text.includes('INSERT INTO contributions')), false);
+  assert.equal(queries.includes('BEGIN'), false);
+  assert.equal(updates.length, 0);
+});
+
 test('onPaymentRecord keeps the cursor put when indexing fails, and advances on success', async () => {
   const cursorSaves = [];
   let failInsert = true;
@@ -203,4 +277,40 @@ test('onPaymentRecord keeps the cursor put when indexing fails, and advances on 
   // Replay path advances the cursor once the payment is indexed.
   assert.equal(await ledgerMonitor.onPaymentRecord('camp-1', 'GWALLET', record, { ...opts, replay: true }), true);
   assert.deepEqual(cursorSaves, ['cursor-1']);
+});
+
+test('onPaymentRecord advances the cursor after indexing succeeds', async () => {
+  const cursorSaves = [];
+  const mockQuery = async (text, params) => {
+    if (text.includes('SELECT status FROM campaigns')) return { rows: [{ status: 'active' }] };
+    if (text.includes('SELECT id FROM contributions WHERE tx_hash')) return { rows: [] };
+    if (text.includes('SELECT metadata FROM stellar_transactions')) return { rows: [{ metadata: {} }] };
+    if (text.includes('SELECT creator_id FROM campaigns')) return { rows: [{ creator_id: 'user-creator' }] };
+    if (text.includes('INSERT INTO contributions')) return { rows: [{ id: 'contrib-cursor' }] };
+    if (text.includes('INSERT INTO ledger_stream_cursors')) {
+      cursorSaves.push(params[2]);
+      return { rows: [] };
+    }
+    if (text.includes('SELECT raised_amount FROM campaigns')) return { rows: [{ raised_amount: '1' }] };
+    return { rows: [] };
+  };
+
+  const { ledgerMonitor } = buildLedgerMonitor(mockQuery);
+  const indexed = await ledgerMonitor.onPaymentRecord(
+    'camp-1',
+    'GWALLET-CURSOR',
+    {
+      to: 'GWALLET-CURSOR',
+      from: 'GFROM',
+      type: 'payment',
+      asset_type: 'native',
+      amount: '1',
+      transaction_hash: 'txhash-cursor',
+      paging_token: 'cursor-success',
+    },
+    { retryDelaysMs: [], replayDelayMs: 3600_000 }
+  );
+
+  assert.equal(indexed, true);
+  assert.deepEqual(cursorSaves, ['cursor-success']);
 });
