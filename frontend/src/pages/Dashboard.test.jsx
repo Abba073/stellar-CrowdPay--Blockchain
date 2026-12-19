@@ -4,28 +4,32 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import Dashboard from './Dashboard';
 
-const api = {
-  getMyBalance: vi.fn(),
-  getMyContributions: vi.fn(),
-  getMe: vi.fn(),
-  getMyStats: vi.fn(),
-  getMyCampaigns: vi.fn(),
-};
-
-const updateUser = vi.fn();
-const authState = {
-  user: {
-    id: '1',
-    name: 'Ada',
-    email: 'ada@example.com',
-    role: 'creator',
-    wallet_public_key: 'GKEY',
-    kyc_status: 'unverified',
-  },
-  token: 'jwt-token',
-  ready: true,
-  updateUser,
-};
+const { api, updateUser, authState } = vi.hoisted(() => {
+  const updateUser = vi.fn();
+  return {
+    api: {
+      getMyBalance: vi.fn(),
+      getMyContributions: vi.fn(),
+      getMe: vi.fn(),
+      getMyStats: vi.fn(),
+      getMyCampaigns: vi.fn(),
+    },
+    updateUser,
+    authState: {
+      user: {
+        id: '1',
+        name: 'Ada',
+        email: 'ada@example.com',
+        role: 'creator',
+        wallet_public_key: 'GKEY',
+        kyc_status: 'unverified',
+      },
+      token: 'jwt-token',
+      ready: true,
+      updateUser,
+    },
+  };
+});
 
 vi.mock('../services/api', () => ({ api }));
 vi.mock('../context/AuthContext', () => ({ useAuth: () => authState }));
@@ -239,6 +243,22 @@ describe('Dashboard', () => {
       'href',
       expect.stringContaining('stellar.expert')
     );
+  });
+
+  it('shows contributor activity summaries and recent activity', async () => {
+    authState.user = { ...authState.user, role: 'contributor' };
+    api.getMyContributions.mockResolvedValue(CONTRIBUTIONS);
+    api.getMyBalance.mockResolvedValue({ balance: { USDC: '5' } });
+    render(
+      <MemoryRouter initialEntries={['/dashboard?tab=contributions']}>
+        <Dashboard />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Recent activity')).toBeInTheDocument();
+    expect(screen.getByText('Contributions')).toBeInTheDocument();
+    expect(screen.getByText('50 USDC')).toBeInTheDocument();
+    expect(screen.getByText('Active campaigns')).toBeInTheDocument();
   });
 
   it('shows an empty state for contributors without backing history', async () => {

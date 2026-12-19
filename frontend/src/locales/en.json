@@ -178,6 +178,8 @@
     "back": "Back",
     "milestonePlan": "Milestone plan",
     "milestoneTotal": "Total: {{count}}%",
+    "milestoneRemaining": "Remaining: {{count}}%",
+    "milestoneOver": "Over by: {{count}}%",
     "milestoneHelp": "Milestones are optional. If you add them, define between 1 and 10 release checkpoints and make sure the percentages sum to exactly 100.",
     "noMilestones": "No milestones added yet. Legacy campaigns can still use the existing single-withdrawal flow.",
     "milestone": "Milestone {{count}}",

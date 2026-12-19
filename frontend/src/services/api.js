@@ -73,7 +73,7 @@ async function request(method, path, body, options = {}) {
         await promise;
         return request(method, path, body, { ...options, _retry: true });
       } catch {
-        const err = new Error("Session expired. Please log in again.");
+        const err = new Error('Session expired. Please log in again.');
         err.status = res.status;
         throw err;
       }
@@ -149,13 +149,13 @@ async function refresh() {
   refreshPromise = (async () => {
     try {
       const res = await fetch(`${BASE}/auth/refresh`, {
-        method: "POST",
-        credentials: "include",
+        method: 'POST',
+        credentials: 'include',
       });
 
       if (!res.ok) {
         const text = await res.text();
-        let error = "Refresh failed";
+        let error = 'Refresh failed';
         try {
           const data = JSON.parse(text);
           error = data.error || error;
@@ -328,7 +328,8 @@ export const api = {
     }),
   getAdminAuditLog: (options = {}) => request('GET', '/admin/audit-log', null, { query: options }),
   getAdminDisputes: (options = {}) => request('GET', '/admin/disputes', null, { query: options }),
-  updateCampaignStatus: (id, status) => request('PATCH', `/admin/campaigns/${id}/status`, { status }),
+  updateCampaignStatus: (id, status) =>
+    request('PATCH', `/admin/campaigns/${id}/status`, { status }),
   adminSuspendCampaign: (id, body) => request('PATCH', `/admin/campaigns/${id}/suspend`, body),
   adminRestoreCampaign: (id) => request('PATCH', `/admin/campaigns/${id}/restore`, {}),
   adminFeatureCampaign: (id, body) => request('PATCH', `/admin/campaigns/${id}/feature`, body),
@@ -348,6 +349,8 @@ export const api = {
   deleteWebhook: (id) => request('DELETE', `/webhooks/${id}`),
 
   getNotifications: () => request('GET', '/notifications'),
+  getNotificationPreferences: () => request('GET', '/notifications/preferences'),
+  updateNotificationPreferences: (body) => request('PUT', '/notifications/preferences', body),
   markNotificationRead: (id) => request('PATCH', `/notifications/${id}/read`, {}),
   markAllNotificationsRead: () => request('PATCH', '/notifications/read-all', {}),
 };

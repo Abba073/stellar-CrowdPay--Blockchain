@@ -34,6 +34,15 @@ function milestonePercentTotal(milestones) {
   );
 }
 
+function milestoneReleaseError(milestone) {
+  if (milestone.release_percentage === '') return '';
+  const percentage = Number(milestone.release_percentage);
+  if (!Number.isFinite(percentage) || percentage <= 0 || percentage > 100) {
+    return 'Release percentage must be greater than zero and no more than 100%.';
+  }
+  return '';
+}
+
 export default function CreateCampaign() {
   const { t } = useTranslation();
   const { user, ready, updateUser, token } = useAuth();
@@ -324,6 +333,7 @@ export default function CreateCampaign() {
   }
 
   const milestoneTotal = milestonePercentTotal(form.milestones);
+  const milestoneRemaining = Math.max(0, 100 - milestoneTotal);
 
   return (
     <main className="container page-mid" style={{ paddingTop: '1.75rem', paddingBottom: '3rem' }}>
@@ -758,17 +768,39 @@ export default function CreateCampaign() {
                 }}
               >
                 <strong>{t('createCampaign.milestonePlan')}</strong>
-                <span
+                <div
                   style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'flex-end',
+                    gap: '0.15rem',
                     fontSize: '0.85rem',
-                    color:
-                      milestoneTotal === 100 || form.milestones.length === 0
-                        ? 'var(--color-success-text)'
-                        : 'var(--color-warning-text)',
                   }}
                 >
-                  {t('createCampaign.milestoneTotal', { count: milestoneTotal.toLocaleString() })}
-                </span>
+                  <span
+                    style={{
+                      color:
+                        milestoneTotal === 100 || form.milestones.length === 0
+                          ? 'var(--color-success-text)'
+                          : 'var(--color-warning-text)',
+                    }}
+                  >
+                    {t('createCampaign.milestoneTotal', {
+                      count: milestoneTotal.toLocaleString(),
+                    })}
+                  </span>
+                  {form.milestones.length > 0 && (
+                    <span style={{ color: 'var(--color-text-hint)' }}>
+                      {milestoneTotal > 100
+                        ? t('createCampaign.milestoneOver', {
+                            count: (milestoneTotal - 100).toLocaleString(),
+                          })
+                        : t('createCampaign.milestoneRemaining', {
+                            count: milestoneRemaining.toLocaleString(),
+                          })}
+                    </span>
+                  )}
+                </div>
               </div>
               <p
                 style={{
@@ -787,69 +819,92 @@ export default function CreateCampaign() {
               </div>
             ) : (
               <div style={{ display: 'grid', gap: '0.85rem' }}>
-                {form.milestones.map((milestone, index) => (
-                  <div key={index} className="campaign-card">
-                    <div
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        gap: '0.75rem',
-                        alignItems: 'center',
-                        marginBottom: '0.5rem',
-                      }}
-                    >
-                      <strong>{t('createCampaign.milestone', { count: index + 1 })}</strong>
-                      <button
-                        type="button"
-                        className="btn-secondary"
-                        onClick={() => removeMilestone(index)}
-                        style={{ fontSize: '0.8rem' }}
+                {form.milestones.map((milestone, index) => {
+                  const releaseError = milestoneReleaseError(milestone);
+                  return (
+                    <div key={index} className="campaign-card">
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          gap: '0.75rem',
+                          alignItems: 'center',
+                          marginBottom: '0.5rem',
+                        }}
                       >
-                        Remove
-                      </button>
+                        <strong>{t('createCampaign.milestone', { count: index + 1 })}</strong>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          onClick={() => removeMilestone(index)}
+                          style={{ fontSize: '0.8rem' }}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                      <div className="form-stack">
+                        <label className="label-strong" htmlFor={`cc-milestone-${index}-title`}>
+                          {t('createCampaign.milestoneTitle')}
+                        </label>
+                        <input
+                          id={`cc-milestone-${index}-title`}
+                          value={milestone.title}
+                          onChange={(e) => setMilestoneField(index, 'title', e.target.value)}
+                          placeholder="e.g. Deliver prototype"
+                        />
+                      </div>
+                      <div className="form-stack" style={{ marginTop: '0.75rem' }}>
+                        <label
+                          className="label-strong"
+                          htmlFor={`cc-milestone-${index}-description`}
+                        >
+                          {t('createCampaign.milestoneDescription')}
+                        </label>
+                        <textarea
+                          id={`cc-milestone-${index}-description`}
+                          value={milestone.description}
+                          onChange={(e) => setMilestoneField(index, 'description', e.target.value)}
+                          rows={3}
+                          placeholder="Explain what contributors should expect before this release unlocks."
+                        />
+                      </div>
+                      <div className="form-stack" style={{ marginTop: '0.75rem' }}>
+                        <label className="label-strong" htmlFor={`cc-milestone-${index}-release`}>
+                          {t('createCampaign.milestoneRelease')}
+                        </label>
+                        <input
+                          id={`cc-milestone-${index}-release`}
+                          type="number"
+                          inputMode="decimal"
+                          min="0.01"
+                          step="0.01"
+                          value={milestone.release_percentage}
+                          onChange={(e) =>
+                            setMilestoneField(index, 'release_percentage', e.target.value)
+                          }
+                          placeholder="25"
+                          aria-invalid={Boolean(releaseError)}
+                          aria-describedby={
+                            releaseError ? `cc-milestone-${index}-release-error` : undefined
+                          }
+                        />
+                        {releaseError && (
+                          <p
+                            id={`cc-milestone-${index}-release-error`}
+                            role="alert"
+                            style={{
+                              color: 'var(--color-status-error)',
+                              fontSize: '0.8rem',
+                              marginTop: '0.35rem',
+                            }}
+                          >
+                            {releaseError}
+                          </p>
+                        )}
+                      </div>
                     </div>
-                    <div className="form-stack">
-                      <label className="label-strong" htmlFor={`cc-milestone-${index}-title`}>
-                        {t('createCampaign.milestoneTitle')}
-                      </label>
-                      <input
-                        id={`cc-milestone-${index}-title`}
-                        value={milestone.title}
-                        onChange={(e) => setMilestoneField(index, 'title', e.target.value)}
-                        placeholder="e.g. Deliver prototype"
-                      />
-                    </div>
-                    <div className="form-stack" style={{ marginTop: '0.75rem' }}>
-                      <label className="label-strong" htmlFor={`cc-milestone-${index}-description`}>
-                        {t('createCampaign.milestoneDescription')}
-                      </label>
-                      <textarea
-                        id={`cc-milestone-${index}-description`}
-                        value={milestone.description}
-                        onChange={(e) => setMilestoneField(index, 'description', e.target.value)}
-                        rows={3}
-                        placeholder="Explain what contributors should expect before this release unlocks."
-                      />
-                    </div>
-                    <div className="form-stack" style={{ marginTop: '0.75rem' }}>
-                      <label className="label-strong" htmlFor={`cc-milestone-${index}-release`}>
-                        {t('createCampaign.milestoneRelease')}
-                      </label>
-                      <input
-                        id={`cc-milestone-${index}-release`}
-                        type="number"
-                        inputMode="decimal"
-                        min="0.01"
-                        step="0.01"
-                        value={milestone.release_percentage}
-                        onChange={(e) =>
-                          setMilestoneField(index, 'release_percentage', e.target.value)
-                        }
-                        placeholder="25"
-                      />
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 

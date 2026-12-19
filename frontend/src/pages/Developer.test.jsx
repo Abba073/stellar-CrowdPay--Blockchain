@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import Developer from './Developer';
 
-const api = {
+const api = vi.hoisted(() => ({
   listApiKeys: vi.fn(),
   listWebhooks: vi.fn(),
   listWebhookDeliveries: vi.fn(),
@@ -12,7 +12,7 @@ const api = {
   deleteApiKey: vi.fn(),
   createWebhook: vi.fn(),
   deleteWebhook: vi.fn(),
-};
+}));
 
 const authState = { user: { id: '1', name: 'Dev', email: 'dev@example.com', role: 'creator' } };
 
@@ -125,6 +125,41 @@ describe('Developer', () => {
     expect(screen.queryByText('https://old.example.com')).not.toBeInTheDocument();
     expect(await screen.findByText('Webhook delivery log')).toBeInTheDocument();
     expect(screen.getByText('contribution.received', { selector: 'td' })).toBeInTheDocument();
+  });
+
+  it('filters and paginates webhook deliveries', async () => {
+    api.listWebhookDeliveries.mockResolvedValue(
+      Array.from({ length: 12 }, (_, index) => ({
+        id: `d${index + 1}`,
+        created_at: `2024-06-${String(index + 1).padStart(2, '0')}T10:00:00Z`,
+        event_type: `event-${index + 1}`,
+        status: index === 11 ? 'failed' : 'success',
+        response_status: index === 11 ? 500 : 200,
+        attempt_count: 1,
+        last_error: index === 11 ? 'Webhook failed' : null,
+      }))
+    );
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <Developer />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('event-1', { selector: 'td' })).toBeInTheDocument();
+    expect(screen.getByText('Showing 1–10 of 12')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('event-11', { selector: 'td' })).toBeInTheDocument();
+
+    await user.selectOptions(
+      screen.getByLabelText(/filter webhook deliveries by status/i),
+      'failed'
+    );
+    expect(await screen.findByText('event-12', { selector: 'td' })).toBeInTheDocument();
+    expect(screen.queryByText('event-11', { selector: 'td' })).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/search webhook deliveries/i), 'missing');
+    expect(screen.queryByText('event-12', { selector: 'td' })).not.toBeInTheDocument();
   });
 
   it('shows an error message when loading fails', async () => {

@@ -58,6 +58,12 @@ function renderPage() {
   );
 }
 
+async function renderDisputePage() {
+  renderPage();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: 'Disputes' }));
+}
+
 function disputeCard(reason) {
   return screen.getByText(reason).parentElement;
 }
@@ -83,9 +89,35 @@ describe('AdminDashboard access', () => {
   });
 });
 
+describe('AdminDashboard campaign controls', () => {
+  it('filters campaigns and paginates the results', async () => {
+    api.getAdminCampaigns.mockResolvedValue(
+      Array.from({ length: 12 }, (_, index) => ({
+        id: `c${index + 1}`,
+        title: `Campaign ${index + 1}`,
+        status: index === 11 ? 'funded' : 'active',
+      }))
+    );
+    const user = userEvent.setup();
+    renderPage();
+
+    expect(await screen.findByText('Campaign 1')).toBeInTheDocument();
+    expect(screen.getByText('Showing 1–10 of 12')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('Campaign 11')).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText(/filter campaigns by status/i), 'funded');
+    expect(await screen.findByText('Campaign 12')).toBeInTheDocument();
+    expect(screen.queryByText('Campaign 11')).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/search campaigns/i), 'missing');
+    expect(await screen.findByText(/no campaigns match these filters/i)).toBeInTheDocument();
+  });
+});
+
 describe('AdminDashboard dispute queue', () => {
   it('aggregates disputes across campaigns, newest first', async () => {
-    renderPage();
+    await renderDisputePage();
     const newest = await screen.findByText('Misleading pitch');
     const oldest = screen.getByText('Funds not delivered');
     expect(
@@ -100,19 +132,19 @@ describe('AdminDashboard dispute queue', () => {
     api.getCampaignDisputes.mockImplementation((id) =>
       id === 'c1' ? Promise.reject(new Error('boom')) : Promise.resolve(disputesByCampaign[id])
     );
-    renderPage();
+    await renderDisputePage();
     expect(await screen.findByText('Misleading pitch')).toBeInTheDocument();
     expect(screen.queryByText('Funds not delivered')).not.toBeInTheDocument();
   });
 
   it('shows an empty state when there are no disputes', async () => {
     api.getCampaignDisputes.mockResolvedValue([]);
-    renderPage();
+    await renderDisputePage();
     expect(await screen.findByText(/no disputes on record/i)).toBeInTheDocument();
   });
 
   it('offers every transition except the current status', async () => {
-    renderPage();
+    await renderDisputePage();
     await screen.findByText('Funds not delivered');
     const card = disputeCard('Funds not delivered');
     expect(within(card).queryByRole('button', { name: '→ open' })).not.toBeInTheDocument();
@@ -125,7 +157,7 @@ describe('AdminDashboard dispute queue', () => {
     dialog.prompt.mockResolvedValue('Refund contributors');
     api.updateDispute.mockResolvedValue({ id: 'd1', status: 'resolved_contributor' });
     const user = userEvent.setup();
-    renderPage();
+    await renderDisputePage();
     await screen.findByText('Funds not delivered');
     await user.click(
       within(disputeCard('Funds not delivered')).getByRole('button', {
@@ -149,7 +181,7 @@ describe('AdminDashboard dispute queue', () => {
   it('does nothing when the admin cancels the prompt', async () => {
     dialog.prompt.mockResolvedValue(null);
     const user = userEvent.setup();
-    renderPage();
+    await renderDisputePage();
     await screen.findByText('Funds not delivered');
     await user.click(
       within(disputeCard('Funds not delivered')).getByRole('button', { name: '→ closed' })
@@ -162,7 +194,7 @@ describe('AdminDashboard dispute queue', () => {
     dialog.prompt.mockResolvedValue('');
     api.updateDispute.mockRejectedValue(new Error('Invalid transition'));
     const user = userEvent.setup();
-    renderPage();
+    await renderDisputePage();
     await screen.findByText('Funds not delivered');
     await user.click(
       within(disputeCard('Funds not delivered')).getByRole('button', { name: '→ closed' })
