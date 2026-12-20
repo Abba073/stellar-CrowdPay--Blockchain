@@ -14,6 +14,15 @@
  * from the caller so routes (and their tests) control the connection.
  */
 const logger = require('../config/logger');
+const { redactIp } = require('../utils/securityRedaction');
+
+// Event types written to auth_events. login_unlocked is written when an
+// admin clears a lockout (#551).
+const AUTH_EVENT_TYPES = ['login_failed', 'login_succeeded', 'login_locked', 'login_blocked', 'login_unlocked'];
+
+// Keys from auth_events.details that are safe to show to admins. Anything
+// else that ends up in details is dropped from admin responses.
+const SAFE_DETAIL_KEYS = ['reason', 'retryAfterSeconds', 'attempts', 'failedCount', 'lockMinutes', 'lockLevel', 'unlockedBy', 'note'];
 
 function positiveInt(raw, fallback) {
   const value = parseInt(raw, 10);
@@ -160,7 +169,94 @@ async function recordLoginSuccess(db, rawEmail, { userId = null, ip = null } = {
   await recordEvent(db, { userId, email, eventType: 'login_succeeded', ip });
 }
 
+/** Admin view of an auth_events row: IP reduced to a prefix, details whitelisted. */
+function toSafeEvent(row) {
+  const details = row.details && typeof row.details === 'object' ? row.details : {};
+  const safeDetails = {};
+  for (const key of SAFE_DETAIL_KEYS) {
+    if (details[key] !== undefined) safeDetails[key] = details[key];
+  }
+  return {
+    id: String(row.id),
+    event_type: row.event_type,
+    email: row.email,
+    user_id: row.user_id ?? null,
+    ip_prefix: redactIp(row.ip),
+    details: safeDetails,
+    created_at: row.created_at,
+  };
+}
+
+/**
+ * Emails that are locked right now, newest lock first (#551). Includes
+ * emails with no account, since lockouts never reveal whether one exists.
+ */
+async function listActiveLockouts(db, { now = new Date(), limit = 100 } = {}) {
+  const { rows } = await db.query(
+    `SELECT f.email, f.locked_until, f.lock_level, f.last_failed_at, u.id AS user_id
+       FROM login_failures f
+       LEFT JOIN users u ON lower(u.email) = f.email
+      WHERE f.locked_until > $1::timestamptz
+      ORDER BY f.locked_until DESC
+      LIMIT $2`,
+    [now.toISOString(), limit]
+  );
+  return rows.map((r) => ({
+    email: r.email,
+    user_id: r.user_id ?? null,
+    locked_until: r.locked_until,
+    lock_level: r.lock_level,
+    last_failed_at: r.last_failed_at,
+    retry_after_seconds: Math.max(0, Math.ceil((new Date(r.locked_until) - now) / 1000)),
+  }));
+}
+
+/** auth_events for admins, newest first, keyset-paginated by id (#551). */
+async function listAuthEvents(db, { eventType = null, email = null, limit = 100, beforeId = null } = {}) {
+  const { rows } = await db.query(
+    `SELECT id, user_id, email, event_type, ip, details, created_at
+       FROM auth_events
+      WHERE ($1::text IS NULL OR event_type = $1)
+        AND ($2::text IS NULL OR email = $2)
+        AND ($4::bigint IS NULL OR id < $4)
+      ORDER BY id DESC
+      LIMIT $3`,
+    [eventType, email ? normalizeEmail(email) : null, limit, beforeId]
+  );
+  return rows.map(toSafeEvent);
+}
+
+/**
+ * Clears a lockout on behalf of an admin (#551). Resets the failure count and
+ * lock level, records a login_unlocked auth event naming the admin, and logs
+ * a security alert. Returns null when the email is not currently locked.
+ */
+async function unlockLogin(db, rawEmail, { adminUserId, ip = null, note = null, now = new Date() } = {}) {
+  const email = normalizeEmail(rawEmail);
+  const { rows } = await db.query(
+    `UPDATE login_failures
+        SET locked_until = NULL, failed_count = 0, lock_level = 0
+      WHERE email = $1 AND locked_until > $2::timestamptz
+      RETURNING email, lock_level`,
+    [email, now.toISOString()]
+  );
+  if (!rows.length) return null;
+
+  const { rows: userRows } = await db.query('SELECT id FROM users WHERE lower(email) = $1', [email]);
+  const userId = userRows[0]?.id ?? null;
+  const details = { unlockedBy: adminUserId };
+  if (note) details.note = String(note).slice(0, 500);
+  await recordEvent(db, { userId, email, eventType: 'login_unlocked', ip, details });
+  logger.warn('security_alert: account login unlocked by admin', { email, userId, adminUserId });
+  return { email, userId };
+}
+
 module.exports = {
+  AUTH_EVENT_TYPES,
+  listActiveLockouts,
+  listAuthEvents,
+  unlockLogin,
+  toSafeEvent,
   checkLoginAllowed,
   recordLoginFailure,
   recordLoginSuccess,

@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const db = require('../config/database');
 const Sentry = require('@sentry/node');
 const { sendErrorResponse } = require('./errorHandler');
+const { recordApiKeyUsage } = require('../services/apiKeyUsage');
 
 function apiKeyPepper() {
   const pepper = process.env.API_KEY_PEPPER;
@@ -34,7 +35,11 @@ async function authenticate(req) {
       `SELECT id, user_id, scopes FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL`,
       [keyHash]
     );
-    if (!rows.length) throw new Error('Invalid API key');
+    if (!rows.length) {
+      // #554: unknown or revoked keys are audited by prefix only.
+      recordApiKeyUsage(db, req, { rawKey: token, outcome: 'invalid_key' });
+      throw new Error('Invalid API key');
+    }
     await db.query(`UPDATE api_keys SET last_used_at = NOW() WHERE id = $1`, [rows[0].id]);
     req.user = { userId: rows[0].user_id };
     req.auth = { kind: 'api_key', apiKeyId: rows[0].id, scopes: rows[0].scopes || [] };
@@ -44,12 +49,13 @@ async function authenticate(req) {
   try {
     const payload = jwt.verify(token, process.env.JWT_SECRET);
     req.user = payload;
-    req.auth = { kind: 'jwt', scopes: null };
+    // `via` tells cookie-authenticated browser requests apart from bearer
+    // tokens, so the stricter origin rules (#553) apply only to cookies.
+    req.auth = { kind: 'jwt', scopes: null, via: bearerToken ? 'bearer' : 'cookie' };
     
     // Load admin status and validate token_version from database
     if (req.user.userId) {
       const { rows } = await db.query(
-        'SELECT is_admin, is_banned, role FROM users WHERE id = $1',
         'SELECT role, is_admin, is_super_admin, is_banned, token_version FROM users WHERE id = $1',
         [req.user.userId]
       );
@@ -58,7 +64,6 @@ async function authenticate(req) {
         req.user.is_admin = rows[0].is_admin;
         req.user.is_super_admin = rows[0].is_super_admin;
         req.user.is_banned = rows[0].is_banned;
-        req.user.role = rows[0].role;
 
         // Reject access tokens issued before the last password reset
         const dbVersion = rows[0].token_version ?? 0;
@@ -160,7 +165,19 @@ function requireAuth(req, res, next) {
       if (req.user?.is_banned && !req.user?.is_admin) {
         return sendErrorResponse(res, 403, 'Your account has been suspended');
       }
-      if (!assertApiKeyScopes(req, res)) return;
+      if (req.auth?.kind === 'api_key') {
+        const allowed = assertApiKeyScopes(req, res);
+        // #554: audit every API-key request, allowed or not. Not awaited:
+        // recording is best effort and must not slow the request down.
+        recordApiKeyUsage(db, req, {
+          apiKeyId: req.auth.apiKeyId,
+          userId: req.user?.userId ?? null,
+          outcome: allowed ? 'allowed' : 'scope_denied',
+        });
+        if (!allowed) return;
+      } else if (!assertApiKeyScopes(req, res)) {
+        return;
+      }
       if (req.user?.userId) Sentry.setUser({ id: req.user.userId });
       next();
     })
