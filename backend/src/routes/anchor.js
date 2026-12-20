@@ -701,7 +701,7 @@ router.get('/deposits/:id', requireAuth, async (req, res) => {
   } catch (err) {
     if (err.code === '23505') {
       logger.warn('Anchor deposit status sync rejected: duplicate active claim', {
-        anchor_deposit_id: session.id,
+        anchor_deposit_id: req.params.id,
       });
       return sendErrorResponse(res, 409, 'A deposit for this campaign is already in progress');
     }
