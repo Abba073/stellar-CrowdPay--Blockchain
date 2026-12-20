@@ -45,21 +45,20 @@ function verifyCrowdPayWebhook(rawBodyBuffer, headers, secret, seenDeliveryIds) 
   const deliveryId = headers['x-crowdpay-delivery-id'];
 
   // 1. Timestamp freshness (±5 minutes).
+  if (!/^\d+$/.test(timestamp || '')) return false;
   const ts = Number(timestamp);
   if (!Number.isInteger(ts)) return false;
   if (Math.abs(Math.floor(Date.now() / 1000) - ts) > MAX_SKEW_SECONDS) return false;
 
   // 2. HMAC over `${timestamp}.${rawBody}`.
-  const match = /^sha256=(.+)$/.exec(signatureHeader || '');
+  const match = /^sha256=([0-9a-f]{64})$/i.exec(signatureHeader || '');
   if (!match) return false;
   const signedPayload = Buffer.concat([
     Buffer.from(`${timestamp}.`, 'utf8'),
     rawBodyBuffer,
   ]);
   const expected = crypto.createHmac('sha256', secret).update(signedPayload).digest('hex');
-  const provided = Buffer.from(match[1], 'hex');
-  if (provided.length !== expected.length / 2) return false;
-  if (!crypto.timingSafeEqual(provided, Buffer.from(expected, 'hex'))) return false;
+  if (!crypto.timingSafeEqual(Buffer.from(match[1], 'hex'), Buffer.from(expected, 'hex'))) return false;
 
   // 3. Idempotency by delivery id.
   if (!deliveryId || seenDeliveryIds.has(deliveryId)) return false;
@@ -68,7 +67,45 @@ function verifyCrowdPayWebhook(rawBodyBuffer, headers, secret, seenDeliveryIds) 
 }
 ```
 
-Use the **raw** body string (before JSON parsing) so the signature matches what CrowdPay signed, and always verify in the order above: timestamp → HMAC → delivery-id deduplication.
+Use the **raw** body bytes (before JSON parsing) so the signature matches what CrowdPay signed, and always verify in the order above: timestamp → HMAC → delivery-id deduplication.
+
+## Verifying the signature (Python)
+
+This standard-library example expects the original request body bytes and a
+header mapping. Persist delivery IDs in your application database in production;
+the set below is only an in-memory illustration.
+
+```python
+import hashlib
+import hmac
+import re
+import time
+
+MAX_SKEW_SECONDS = 5 * 60
+
+def verify_crowdpay_webhook(raw_body, headers, secret, seen_delivery_ids):
+    timestamp = headers.get("X-CrowdPay-Timestamp", "")
+    signature = headers.get("X-CrowdPay-Signature", "")
+    delivery_id = headers.get("X-CrowdPay-Delivery-Id", "")
+
+    if not re.fullmatch(r"[0-9]+", timestamp):
+        return False
+    if abs(int(time.time()) - int(timestamp)) > MAX_SKEW_SECONDS:
+        return False
+
+    match = re.fullmatch(r"sha256=([0-9a-fA-F]{64})", signature)
+    if not match:
+        return False
+    signed_payload = timestamp.encode("ascii") + b"." + raw_body
+    expected = hmac.new(secret.encode("utf-8"), signed_payload, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(match.group(1).lower(), expected):
+        return False
+
+    if not delivery_id or delivery_id in seen_delivery_ids:
+        return False
+    seen_delivery_ids.add(delivery_id)
+    return True
+```
 
 ## API keys (server-to-server)
 
