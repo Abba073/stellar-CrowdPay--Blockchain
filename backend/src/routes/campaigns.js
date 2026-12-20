@@ -20,6 +20,7 @@ const { provisionCampaignContracts } = require('../services/sorobanService');
 const { isValidContractId, isSorobanEnabled } = require('../services/sorobanService');
 const { sendEmailSafe } = require('../services/emailService');
 const { uploadCampaignCoverImage } = require('../services/storage');
+const { sniffImageType } = require('../utils/imageType');
 const { isKycRequiredForCampaigns } = require('../services/kycProvider');
 const { listCreatorCampaigns } = require('../services/userDashboardService');
 const { encryptSecret } = require('../services/walletService');
@@ -305,6 +306,7 @@ router.get('/', getCampaignsValidation, validateRequest, asyncHandler(async (req
     // set up by migration 20260602_campaign_search_vector.sql.
     // plainto_tsquery handles multi-word queries and is injection-safe.
     filters.push(`c.search_vector @@ plainto_tsquery('english', $${params.length})`);
+  }
   if (category) {
     params.push(category);
     filters.push(`c.category = $${params.length}`);
@@ -1221,6 +1223,12 @@ router.post(
     if (!req.file) {
       return sendErrorResponse(res, 422, 'cover_image is required', {
         cover_image: 'No image uploaded',
+      });
+    }
+    // The declared Content-Type passed the filter; the bytes must agree.
+    if (sniffImageType(req.file.buffer) !== req.file.mimetype) {
+      return sendErrorResponse(res, 422, 'File content does not match its image type', {
+        cover_image: 'File is not a valid JPG, PNG or WEBP image',
       });
     }
 

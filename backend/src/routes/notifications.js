@@ -11,6 +11,7 @@ const {
   validateRequestBadRequest,
 } = require('../middleware/requestSchemas');
 const { sendErrorResponse } = require('../middleware/errorHandler');
+const asyncHandler = require('../utils/asyncHandler');
 
 /**
  * @openapi
@@ -53,7 +54,7 @@ const { sendErrorResponse } = require('../middleware/errorHandler');
  *       401:
  *         description: Unauthorized
  */
-router.get('/', requireAuth, async (req, res) => {
+router.get('/', requireAuth, asyncHandler(async (req, res) => {
   const { rows } = await db.query(
     `SELECT id, type, title, body, link, read_at, created_at
      FROM notifications
@@ -63,7 +64,7 @@ router.get('/', requireAuth, async (req, res) => {
     [req.user.userId]
   );
   res.json(rows);
-});
+}));
 
 /**
  * @openapi
@@ -87,13 +88,13 @@ router.get('/', requireAuth, async (req, res) => {
  *       401:
  *         description: Unauthorized
  */
-router.patch('/read-all', requireAuth, async (req, res) => {
+router.patch('/read-all', requireAuth, asyncHandler(async (req, res) => {
   await db.query(
     `UPDATE notifications SET read_at = NOW() WHERE user_id = $1 AND read_at IS NULL`,
     [req.user.userId]
   );
   res.json({ ok: true });
-});
+}));
 
 /**
  * @openapi
@@ -137,17 +138,17 @@ router.patch('/read-all', requireAuth, async (req, res) => {
  *       401:
  *         description: Unauthorized
  */
-router.get('/preferences', requireAuth, async (req, res) => {
+router.get('/preferences', requireAuth, asyncHandler(async (req, res) => {
   const prefs = await getNotificationPreferences(req.user.userId);
   res.json(prefs);
-});
+}));
 
-router.put('/preferences', requireAuth, notificationPreferencesValidation, validateRequestBadRequest, async (req, res) => {
+router.put('/preferences', requireAuth, notificationPreferencesValidation, validateRequestBadRequest, asyncHandler(async (req, res) => {
   // The service exports upsertNotificationPreferences; the old import name
   // did not exist, so this endpoint always threw.
   const prefs = await upsertNotificationPreferences(req.user.userId, req.body);
   res.json(prefs);
-});
+}));
 
 /**
  * @openapi
@@ -180,7 +181,7 @@ router.put('/preferences', requireAuth, notificationPreferencesValidation, valid
  *       404:
  *         description: Notification not found
  */
-router.patch('/:id/read', requireAuth, notificationIdValidation, validateRequestBadRequest, async (req, res) => {
+router.patch('/:id/read', requireAuth, notificationIdValidation, validateRequestBadRequest, asyncHandler(async (req, res) => {
   const { rows } = await db.query(
     `UPDATE notifications SET read_at = COALESCE(read_at, NOW())
      WHERE id = $1 AND user_id = $2
@@ -189,6 +190,6 @@ router.patch('/:id/read', requireAuth, notificationIdValidation, validateRequest
   );
   if (!rows.length) return sendErrorResponse(res, 404, 'Notification not found');
   res.json({ ok: true });
-});
+}));
 
 module.exports = router;
