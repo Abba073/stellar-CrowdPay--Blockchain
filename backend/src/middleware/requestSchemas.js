@@ -123,6 +123,12 @@ const apiKeyCreateValidation = [
     .bail()
     .custom((scopes) => scopes.every((s) => typeof s === 'string' && API_KEY_SCOPES.includes(s)))
     .withMessage(`scopes must only contain: ${API_KEY_SCOPES.join(', ')}`),
+  // #555: optional expiry. Omitted means the key never expires.
+  body('expires_in_days')
+    .optional({ nullable: true })
+    .isInt({ min: 1, max: 365 })
+    .withMessage('expires_in_days must be an integer from 1 to 365')
+    .toInt(),
 ];
 
 // Markdown title/body are sanitised by the route itself; these enforce type

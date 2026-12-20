@@ -137,6 +137,10 @@ All tests must pass before submitting a PR. CI runs the same suite on every push
 
 ---
 
+## Secrets and dependencies
+
+Never commit `.env` files or keys. Install the secret-scanning pre-commit hook (`pre-commit install`) before your first commit. [docs/security-tooling.md](docs/security-tooling.md) covers the hook, the CI dependency audit and its allowlist, and Dependabot.
+
 ## Opening a PR
 
 **Title**: `feat: <short description> (closes #<number>)`

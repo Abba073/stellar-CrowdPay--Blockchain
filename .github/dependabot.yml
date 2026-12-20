@@ -1,0 +1,65 @@
+# #559: controlled dependency updates. Minor and patch bumps are grouped into
+# one weekly PR per ecosystem; majors come as separate PRs for review.
+# Security updates are raised as soon as an advisory is published.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /backend
+    schedule: { interval: weekly, day: monday }
+    open-pull-requests-limit: 5
+    labels: [dependencies, backend]
+    groups:
+      backend-minor-patch:
+        update-types: [minor, patch]
+      stellar:
+        patterns: ["@stellar/*"]
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule: { interval: weekly, day: monday }
+    open-pull-requests-limit: 5
+    labels: [dependencies, frontend]
+    groups:
+      frontend-minor-patch:
+        update-types: [minor, patch]
+      react:
+        patterns: ["react", "react-dom", "@types/react", "@types/react-dom"]
+      stellar:
+        patterns: ["@stellar/*"]
+
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: monthly }
+    labels: [dependencies]
+
+  - package-ecosystem: npm
+    directory: /contracts
+    schedule: { interval: monthly }
+    labels: [dependencies, contracts]
+
+  - package-ecosystem: cargo
+    directory: /contracts/soroban
+    schedule: { interval: weekly, day: monday }
+    open-pull-requests-limit: 3
+    labels: [dependencies, contracts]
+    groups:
+      soroban:
+        patterns: ["soroban-*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    labels: [dependencies, ci]
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directory: /backend
+    schedule: { interval: monthly }
+    labels: [dependencies, backend]
+
+  - package-ecosystem: docker
+    directory: /frontend
+    schedule: { interval: monthly }
+    labels: [dependencies, frontend]

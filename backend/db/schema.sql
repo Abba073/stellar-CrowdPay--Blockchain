@@ -191,7 +191,11 @@ CREATE TABLE api_keys (
   scopes          TEXT[] NOT NULL DEFAULT ARRAY['read', 'write', 'withdrawals'],
   last_used_at    TIMESTAMPTZ,
   revoked_at      TIMESTAMPTZ,
-  created_at      TIMESTAMPTZ DEFAULT NOW()
+  created_at      TIMESTAMPTZ DEFAULT NOW(),
+  -- #555: optional expiry and rotation; NULL means no expiry / never rotated.
+  expires_at      TIMESTAMPTZ,
+  rotated_from    UUID REFERENCES api_keys(id) ON DELETE SET NULL,
+  rotated_at      TIMESTAMPTZ
 );
 
 CREATE INDEX api_keys_user_active_idx ON api_keys (user_id) WHERE revoked_at IS NULL;
