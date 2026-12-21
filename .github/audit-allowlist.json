@@ -1,0 +1,173 @@
+{
+  "$comment": "Advisories the npm audit CI job tolerates. Every entry needs a reason and an expiry date (YYYY-MM-DD); after it, CI warns and the entry stops applying. Remove entries as upgrades land.",
+  "advisories": [
+    {
+      "id": "GHSA-27r3-jxmh-p828",
+      "dependency": "body-parser",
+      "severity": "high",
+      "title": "body-parser vulnerable to Denial of Service via trailing bytes after a compressed request body",
+      "packages": [
+        "backend"
+      ],
+      "reason": "Present on main when the audit job was added (#558); needs a dependency upgrade. Dependabot (#559) proposes the fix.",
+      "expires": "2027-03-31"
+    },
+    {
+      "id": "GHSA-ghv9-86vm-4v8m",
+      "dependency": "cross-spawn",
+      "severity": "critical",
+      "title": "cross-spawn: Command injection on Windows when spawning batch files",
+      "packages": [
+        "backend",
+        "frontend"
+      ],
+      "reason": "Present on main when the audit job was added (#558); needs a dependency upgrade. Dependabot (#559) proposes the fix.",
+      "expires": "2027-03-31"
+    },
+    {
+      "id": "GHSA-m6qr-m48x-3xhh",
+      "dependency": "cross-spawn",
+      "severity": "high",
+      "title": "cross-spawn: Argument injection on Windows via backslashes before a double quote",
+      "packages": [
+        "backend",
+        "frontend"
+      ],
+      "reason": "Present on main when the audit job was added (#558); needs a dependency upgrade. Dependabot (#559) proposes the fix.",
+      "expires": "2027-03-31"
+    },
+    {
+      "id": "GHSA-w3gc-668g-rf8f",
+      "dependency": "cross-spawn",
+      "severity": "high",
+      "title": "cross-spawn: Command injection on Windows when the command is not a plain program name or path",
+      "packages": [
+        "backend",
+        "frontend"
+      ],
+      "reason": "Present on main when the audit job was added (#558); needs a dependency upgrade. Dependabot (#559) proposes the fix.",
+      "expires": "2027-03-31"
+    },
+    {
+      "id": "GHSA-mrwp-f3q8-3g9p",
+      "dependency": "follow-redirects",
+      "severity": "high",
+      "title": "follow-redirects: Cross-realm sensitiveHeaders arrays are discarded and custom credentials can follow redirects",
+      "packages": [
+        "backend"
+      ],
+      "reason": "Present on main when the audit job was added (#558); needs a dependency upgrade. Dependabot (#559) proposes the fix.",
+      "expires": "2027-03-31"
+    },
+    {
+      "id": "GHSA-2x7j-588g-ccc2",
+      "dependency": "nodemailer",
+      "severity": "high",
+      "title": "Nodemailer: Quadratic (O(n²)) time complexity in addressparser allows remote denial of service via a crafted address list",
+      "packages": [
+        "backend"
+      ],
+      "reason": "Present on main when the audit job was added (#558); needs a dependency upgrade. Dependabot (#559) proposes the fix.",
+      "expires": "2027-03-31"
+    },
+    {
+      "id": "GHSA-p6gq-j5cr-w38f",
+      "dependency": "nodemailer",
+      "severity": "high",
+      "title": "Nodemailer: Message-level raw option bypasses disableFileAccess/disableUrlAccess, enabling arbitrary file read and full-response SSRF in the delivered message",
+      "packages": [
+        "backend"
+      ],
+      "reason": "Present on main when the audit job was added (#558); needs a dependency upgrade. Dependabot (#559) proposes the fix.",
+      "expires": "2027-03-31"
+    },
+    {
+      "id": "GHSA-v53p-9fqp-m79j",
+      "dependency": "nodemailer",
+      "severity": "high",
+      "title": "Nodemailer: Quadratic backtracking in the addressparser free-text fallback allows remote denial of service",
+      "packages": [
+        "backend"
+      ],
+      "reason": "Present on main when the audit job was added (#558); needs a dependency upgrade. Dependabot (#559) proposes the fix.",
+      "expires": "2027-03-31"
+    },
+    {
+      "id": "GHSA-x8j4-g9rr-8j87",
+      "dependency": "react-router",
+      "severity": "high",
+      "title": "React Router: Polynomial-time ReDoS in matchPath and matchRoutes trailing-slash handling",
+      "packages": [
+        "frontend"
+      ],
+      "reason": "Present on main when the audit job was added (#558); needs a dependency upgrade. Dependabot (#559) proposes the fix.",
+      "expires": "2027-03-31"
+    },
+    {
+      "id": "GHSA-4qx8-w7c3-pj3p",
+      "dependency": "toml",
+      "severity": "high",
+      "title": "toml-node: Quadratic-complexity DoS via many array-of-tables headers in toml.parse()",
+      "packages": [
+        "backend"
+      ],
+      "reason": "Present on main when the audit job was added (#558); needs a dependency upgrade. Dependabot (#559) proposes the fix.",
+      "expires": "2027-03-31"
+    },
+    {
+      "id": "GHSA-82x6-q7mm-w9cf",
+      "dependency": "toml",
+      "severity": "high",
+      "title": "toml-node: Uncontrolled Recursion",
+      "packages": [
+        "backend"
+      ],
+      "reason": "Present on main when the audit job was added (#558); needs a dependency upgrade. Dependabot (#559) proposes the fix.",
+      "expires": "2027-03-31"
+    },
+    {
+      "id": "GHSA-9j65-hcg3-gc64",
+      "dependency": "toml",
+      "severity": "high",
+      "title": "toml-node: Quadratic-complexity DoS via long dotted keys or table paths in toml.parse()",
+      "packages": [
+        "backend"
+      ],
+      "reason": "Present on main when the audit job was added (#558); needs a dependency upgrade. Dependabot (#559) proposes the fix.",
+      "expires": "2027-03-31"
+    },
+    {
+      "id": "GHSA-9qmh-m7c6-f92p",
+      "dependency": "toml",
+      "severity": "high",
+      "title": "toml-node: Uncontrolled resource consumption (CPU DoS) via unbounded-length integer literals in toml.parse()",
+      "packages": [
+        "backend"
+      ],
+      "reason": "Present on main when the audit job was added (#558); needs a dependency upgrade. Dependabot (#559) proposes the fix.",
+      "expires": "2027-03-31"
+    },
+    {
+      "id": "GHSA-h895-cgqg-jf52",
+      "dependency": "toml",
+      "severity": "high",
+      "title": "toml-node: Prototype pollution: parsing a TOML document can write to Object.prototype",
+      "packages": [
+        "backend"
+      ],
+      "reason": "Present on main when the audit job was added (#558); needs a dependency upgrade. Dependabot (#559) proposes the fix.",
+      "expires": "2027-03-31"
+    },
+    {
+      "id": "GHSA-v5mp-jgw5-2x6j",
+      "dependency": "toml",
+      "severity": "high",
+      "title": "toml-node: Prototype Pollution Leads to `Object.prototype` Corruption via `__proto__` Key-Path Desynchronization",
+      "packages": [
+        "backend"
+      ],
+      "reason": "Present on main when the audit job was added (#558); needs a dependency upgrade. Dependabot (#559) proposes the fix.",
+      "expires": "2027-03-31"
+    }
+  ]
+}

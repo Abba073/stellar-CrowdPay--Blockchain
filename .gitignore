@@ -2,6 +2,15 @@ node_modules/
 .env
 backend/.env
 frontend/.env
+# #557: every local env variant and key file; only *.example files are committed.
+.env.*
+!.env.example
+**/.env.*
+!**/.env.example
+*.pem
+*.key
+*.p12
+*secret*.json
 dist/
 *.local
 
@@ -24,4 +33,3 @@ npm-debug.log*
 .kiro/
 
 # Docker
-.dockerignore

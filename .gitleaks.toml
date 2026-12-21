@@ -1,0 +1,27 @@
+# #557: gitleaks configuration for local pre-commit scans and optional CI use.
+#   gitleaks protect --staged      # scan what you are about to commit
+#   gitleaks detect                # scan the working tree and history
+# Uses gitleaks' built-in rules, plus a Stellar secret seed rule, and allows
+# the published development values from backend/.env.example.
+title = "CrowdPay gitleaks config"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "stellar-secret-seed"
+description = "Stellar secret seed (S + 55 base32 characters)"
+regex = '''\bS[A-Z2-7]{55}\b'''
+keywords = ["S"]
+
+[allowlist]
+description = "Published development and test values, never valid on mainnet"
+regexes = [
+  '''SCVMQUS5EMTHWBLJTE5XCSCMHB2ZOVKRR4ATVTRPUNRCOGKRENIL3LHR''',
+  '''dev-only-jwt-secret-change-me''',
+  '''dev-only-api-key-pepper-change-me''',
+]
+paths = [
+  '''(^|/)\.env\.example$''',
+  '''(^|/)package-lock\.json$''',
+]

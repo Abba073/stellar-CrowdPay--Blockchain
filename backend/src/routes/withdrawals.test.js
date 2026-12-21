@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const express = require('express');
 const request = require('supertest');
 const proxyquire = require('proxyquire').noCallThru();
+const StellarSdk = require('@stellar/stellar-sdk');
 
 function buildApp({ queryImpl, stellarImpl, userId = 'creator-1', role = 'creator', platformApproverUserId } = {}) {
   const prevApprover = process.env.PLATFORM_APPROVER_USER_ID;
@@ -19,6 +20,8 @@ function buildApp({ queryImpl, stellarImpl, userId = 'creator-1', role = 'creato
     signTransactionXdr: () => 'xdr-signed',
     signatureCountFromXdr: () => 2,
     submitSignedWithdrawal: async () => 'tx-hash',
+    getTransactionHash: () => 'tx-hash',
+    transactionExistsOnHorizon: async () => false,
     // Default: XDR is not expired. Override in specific tests via stellarImpl.
     isXdrExpired: () => false,
     PLATFORM_PUBLIC_KEY: 'GPLATFORM',
@@ -62,6 +65,53 @@ function buildApp({ queryImpl, stellarImpl, userId = 'creator-1', role = 'creato
 }
 
 const VALID_DESTINATION = 'GASXEYHSSVN3WSHD4WSZ4O37HC2AG4JH2EB6UPHM6IXDXDRJRDJD4RZK';
+const TAMPERED_DESTINATION = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+
+// Deterministic testnet accounts used to build real XDRs for the integration path.
+const TESTNET_SOURCE = 'GASXEYHSSVN3WSHD4WSZ4O37HC2AG4JH2EB6UPHM6IXDXDRJRDJD4RZK';
+const TESTNET_PLATFORM = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+const TESTNET_ASSET_ISSUER = 'GBZXN7PIRZGNMHGA7MUUUF4GWPY5AYPV6LY4UV2GL6VJGIQRXFDNMADI';
+const TESTNET_USDC = new StellarSdk.Asset('USDC', TESTNET_ASSET_ISSUER);
+
+/**
+ * Build a real, deterministic Stellar XDR for a USDC payment withdrawal.
+ * Uses a fixed sequence number and time bounds so the output is reproducible.
+ */
+function buildDeterministicWithdrawalXdr({
+  destination = VALID_DESTINATION,
+  amount = '10.0000000',
+  sequence = '1234567890',
+  timebounds = { minTime: 0, maxTime: 0 },
+} = {}) {
+  const account = new StellarSdk.Account(TESTNET_SOURCE, sequence);
+  const builder = new StellarSdk.TransactionBuilder(account, {
+    fee: StellarSdk.BASE_FEE,
+    networkPassphrase: StellarSdk.Networks.TESTNET,
+    timebounds,
+  })
+    .addOperation(
+      StellarSdk.Operation.payment({
+        destination,
+        asset: TESTNET_USDC,
+        amount,
+      }),
+    )
+    .setTimeout(StellarSdk.TimeoutInfinite);
+  return builder.build().toXDR();
+}
+
+/**
+ * Sign a deterministic XDR with a real (throwaway) keypair so the signature
+ * count reflects actual signatures rather than a mocked value.
+ */
+function signXdrWithKeypair(xdr, keypair) {
+  const tx = StellarSdk.TransactionBuilder.fromXDR(xdr, StellarSdk.Networks.TESTNET);
+  tx.sign(keypair);
+  return tx.toXDR();
+}
+
+const CREATOR_KEYPAIR = StellarSdk.Keypair.random();
+const PLATFORM_KEYPAIR = StellarSdk.Keypair.random();
 
 function campaignRow(overrides = {}) {
   return {
@@ -138,6 +188,83 @@ test('POST /api/withdrawals/request creates pending request and logs event', asy
   assert.equal(response.body.status, 'pending');
   assert.ok(calls.some((c) => c.includes('INSERT INTO withdrawal_approval_events')));
   assert.ok(calls.some((c) => c.includes('INSERT INTO stellar_transactions')));
+});
+
+test('POST /api/withdrawals/request blocks high-value destination outside allowlist', async () => {
+  const previousThreshold = process.env.WITHDRAWAL_HIGH_VALUE_THRESHOLD;
+  const previousAllowlist = process.env.WITHDRAWAL_DESTINATION_ALLOWLIST;
+  process.env.WITHDRAWAL_HIGH_VALUE_THRESHOLD = '50';
+  process.env.WITHDRAWAL_DESTINATION_ALLOWLIST = VALID_DESTINATION;
+
+  try {
+    const { app, cleanup } = buildApp({
+      queryImpl: async (text) => {
+        if (text.includes('FROM campaigns WHERE id')) return { rows: [campaignRow()] };
+        if (text.includes('FROM disputes')) return { rows: [] };
+        if (text.includes('FROM withdrawal_requests')) return { rows: [] };
+        if (text.includes('wallet_public_key FROM users')) {
+          return { rows: [{ wallet_public_key: 'GCREATOR' }] };
+        }
+        return { rows: [] };
+      },
+    });
+    const response = await request(app)
+      .post('/api/withdrawals/request')
+      .set('Authorization', 'Bearer token')
+      .send({
+        campaign_id: '11111111-1111-1111-1111-111111111111',
+        destination_key: TAMPERED_DESTINATION,
+        amount: '100',
+      });
+    cleanup();
+    assert.equal(response.status, 403);
+    assert.match(response.body.error.message, /allowlist/i);
+  } finally {
+    if (previousThreshold === undefined) delete process.env.WITHDRAWAL_HIGH_VALUE_THRESHOLD;
+    else process.env.WITHDRAWAL_HIGH_VALUE_THRESHOLD = previousThreshold;
+    if (previousAllowlist === undefined) delete process.env.WITHDRAWAL_DESTINATION_ALLOWLIST;
+    else process.env.WITHDRAWAL_DESTINATION_ALLOWLIST = previousAllowlist;
+  }
+});
+
+test('POST /api/withdrawals/request requires creator-owned destination for high-value withdrawals', async () => {
+  const previousThreshold = process.env.WITHDRAWAL_HIGH_VALUE_THRESHOLD;
+  const previousConfirmation = process.env.WITHDRAWAL_REQUIRE_CREATOR_DESTINATION_CONFIRMATION;
+  process.env.WITHDRAWAL_HIGH_VALUE_THRESHOLD = '50';
+  process.env.WITHDRAWAL_REQUIRE_CREATOR_DESTINATION_CONFIRMATION = 'true';
+
+  try {
+    const { app, cleanup } = buildApp({
+      queryImpl: async (text) => {
+        if (text.includes('FROM campaigns WHERE id')) return { rows: [campaignRow()] };
+        if (text.includes('FROM disputes')) return { rows: [] };
+        if (text.includes('FROM withdrawal_requests')) return { rows: [] };
+        if (text.includes('wallet_public_key FROM users')) {
+          return { rows: [{ wallet_public_key: 'GCREATOR' }] };
+        }
+        return { rows: [] };
+      },
+    });
+    const response = await request(app)
+      .post('/api/withdrawals/request')
+      .set('Authorization', 'Bearer token')
+      .send({
+        campaign_id: '11111111-1111-1111-1111-111111111111',
+        destination_key: VALID_DESTINATION,
+        amount: '100',
+      });
+    cleanup();
+    assert.equal(response.status, 403);
+    assert.match(response.body.error.message, /creator-owned/i);
+  } finally {
+    if (previousThreshold === undefined) delete process.env.WITHDRAWAL_HIGH_VALUE_THRESHOLD;
+    else process.env.WITHDRAWAL_HIGH_VALUE_THRESHOLD = previousThreshold;
+    if (previousConfirmation === undefined) {
+      delete process.env.WITHDRAWAL_REQUIRE_CREATOR_DESTINATION_CONFIRMATION;
+    } else {
+      process.env.WITHDRAWAL_REQUIRE_CREATOR_DESTINATION_CONFIRMATION = previousConfirmation;
+    }
+  }
 });
 
 test('POST /api/withdrawals/request blocks when campaign not active or funded', async () => {
@@ -250,7 +377,7 @@ test('POST /api/withdrawals/:id/approve/platform denies before creator approval'
 
   cleanup();
   assert.equal(response.status, 409);
-  assert.match(response.body.error, /Creator approval/);
+  assert.match(response.body.error.message, /Creator approval/);
 });
 
 test('POST /api/withdrawals/:id/approve/creator signs withdrawal request', async () => {
@@ -344,6 +471,7 @@ test('POST /api/withdrawals/:id/approve/platform submits with dual signatures', 
           }],
         };
       }
+      if (text.includes('SET platform_claimed_at = NOW()')) return { rows: [{ id: 'w-1' }] };
       if (text.includes('UPDATE withdrawal_requests') && text.includes("status = 'submitted'")) {
         return { rows: [{ id: 'w-1', status: 'submitted', tx_hash: 'tx-hash' }] };
       }
@@ -388,9 +516,24 @@ test('POST /api/withdrawals/:id/cancel denies after creator signed', async () =>
   assert.equal(response.status, 409);
 });
 
-test('POST /api/withdrawals/:id/cancel succeeds before creator signs', async () => {
+test('POST /api/withdrawals/:id/cancel requires a structured reason', async () => {
   const { app, cleanup } = buildApp({
-    queryImpl: async (text) => {
+    queryImpl: async () => ({ rows: [] }),
+  });
+
+  const response = await request(app)
+    .post('/api/withdrawals/w-1/cancel')
+    .set('Authorization', 'Bearer token')
+    .send({});
+
+  cleanup();
+  assert.equal(response.status, 400);
+});
+
+test('POST /api/withdrawals/:id/cancel succeeds before creator signs', async () => {
+  let eventParams;
+  const { app, cleanup } = buildApp({
+    queryImpl: async (text, params) => {
       if (text === 'BEGIN' || text === 'COMMIT' || text === 'ROLLBACK') return { rows: [] };
       if (text.includes('SELECT creator_id FROM campaigns WHERE id')) {
         return { rows: [{ creator_id: 'creator-1' }] };
@@ -409,7 +552,10 @@ test('POST /api/withdrawals/:id/cancel succeeds before creator signs', async () 
       if (text.includes("SET status = 'denied'")) {
         return { rows: [{ id: 'w-1', status: 'denied', denial_reason: 'x' }] };
       }
-      if (text.includes('INSERT INTO withdrawal_approval_events')) return { rows: [] };
+      if (text.includes('INSERT INTO withdrawal_approval_events')) {
+        eventParams = params;
+        return { rows: [] };
+      }
       return { rows: [] };
     },
   });
@@ -417,18 +563,22 @@ test('POST /api/withdrawals/:id/cancel succeeds before creator signs', async () 
   const response = await request(app)
     .post('/api/withdrawals/w-1/cancel')
     .set('Authorization', 'Bearer token')
-    .send({ reason: 'Wrong destination' });
+    .send({ reason: { code: 'wrong_destination', detail: 'Wrong destination' } });
 
   cleanup();
   assert.equal(response.status, 200);
   assert.equal(response.body.status, 'denied');
+  assert.deepEqual(JSON.parse(eventParams[4]), {
+    reason: { code: 'wrong_destination', detail: 'Wrong destination' },
+  });
 });
 
 test('POST /api/withdrawals/:id/reject marks denied after creator signed', async () => {
+  let eventParams;
   const { app, cleanup } = buildApp({
     userId: 'platform-user',
     role: 'admin',
-    queryImpl: async (text) => {
+    queryImpl: async (text, params) => {
       if (text === 'BEGIN' || text === 'COMMIT' || text === 'ROLLBACK') return { rows: [] };
       if (text.includes('SELECT * FROM withdrawal_requests WHERE id')) {
         return {
@@ -443,7 +593,10 @@ test('POST /api/withdrawals/:id/reject marks denied after creator signed', async
       if (text.includes("SET status = 'denied'")) {
         return { rows: [{ id: 'w-1', status: 'denied' }] };
       }
-      if (text.includes('INSERT INTO withdrawal_approval_events')) return { rows: [] };
+      if (text.includes('INSERT INTO withdrawal_approval_events')) {
+        eventParams = params;
+        return { rows: [] };
+      }
       return { rows: [] };
     },
   });
@@ -451,11 +604,71 @@ test('POST /api/withdrawals/:id/reject marks denied after creator signed', async
   const response = await request(app)
     .post('/api/withdrawals/w-1/reject')
     .set('Authorization', 'Bearer t')
-    .send({ reason: 'Compliance hold' });
+    .send({ reason: { code: 'compliance_hold', detail: 'Compliance hold' } });
 
   cleanup();
   assert.equal(response.status, 200);
   assert.equal(response.body.status, 'denied');
+  assert.deepEqual(JSON.parse(eventParams[4]), {
+    reason: { code: 'compliance_hold', detail: 'Compliance hold' },
+  });
+});
+
+test('POST /api/withdrawals/:id/rebuild replaces expired XDR and clears creator signature', async () => {
+  const calls = [];
+  const { app, cleanup } = buildApp({
+    queryImpl: async (text, params) => {
+      calls.push({ text, params });
+      if (text === 'BEGIN' || text === 'COMMIT' || text === 'ROLLBACK') return { rows: [] };
+      if (text.includes('SELECT wr.*, c.wallet_public_key')) {
+        return {
+          rows: [{
+            id: 'w-expired',
+            campaign_id: '11111111-1111-1111-1111-111111111111',
+            amount: '10.0000000',
+            destination_key: VALID_DESTINATION,
+            unsigned_xdr: 'xdr-expired',
+            creator_signed: true,
+            platform_signed: false,
+            status: 'pending',
+            wallet_public_key: 'GCAMPAIGN',
+            asset_type: 'USDC',
+          }],
+        };
+      }
+      if (text.includes('SELECT creator_id FROM campaigns WHERE id')) {
+        return { rows: [{ creator_id: 'creator-1' }] };
+      }
+      if (text.includes('UPDATE withdrawal_requests')) {
+        return { rows: [{ id: 'w-expired', status: 'pending', creator_signed: false }] };
+      }
+      if (text.includes('UPDATE stellar_transactions')) return { rows: [] };
+      if (text.includes('INSERT INTO withdrawal_approval_events')) return { rows: [] };
+      return { rows: [] };
+    },
+    stellarImpl: {
+      isXdrExpired: () => true,
+      buildWithdrawalTransaction: async () => 'xdr-fresh',
+    },
+  });
+
+  const response = await request(app)
+    .post('/api/withdrawals/w-expired/rebuild')
+    .set('Authorization', 'Bearer token')
+    .send({});
+
+  cleanup();
+  assert.equal(response.status, 200);
+  assert.equal(response.body.creator_signed, false);
+  assert.ok(calls.some(({ text, params }) =>
+    text.includes('UPDATE withdrawal_requests')
+    && params[0] === 'xdr-fresh'
+    && params[1] === 'w-expired'
+  ));
+  assert.ok(calls.some(({ text, params }) =>
+    text.includes('UPDATE stellar_transactions')
+    && params[0] === 'xdr-fresh'
+  ));
 });
 
 test('POST /api/withdrawals/:id/approve/platform logs failure when Stellar rejects', async () => {
@@ -475,6 +688,7 @@ test('POST /api/withdrawals/:id/approve/platform logs failure when Stellar rejec
           }],
         };
       }
+      if (text.includes('SET platform_claimed_at = NOW()')) return { rows: [{ id: 'w-1' }] };
       if (text.includes("SET status = 'failed'")) return { rows: [] };
       if (text.includes('INSERT INTO withdrawal_approval_events')) return { rows: [] };
       if (text.includes('UPDATE stellar_transactions') && text.includes("status = 'failed'")) {
@@ -529,5 +743,277 @@ test('POST /api/withdrawals/:id/approve/platform returns 410 when XDR time bound
 
   cleanup();
   assert.equal(response.status, 410);
-  assert.match(response.body.error, /expired/i);
+  assert.match(response.body.error.message, /expired/i);
+});
+
+function approveQueryImpl({ failUpdate = false, state = { status: 'pending' } } = {}) {
+  return async (text) => {
+    if (text === 'BEGIN' || text === 'COMMIT' || text === 'ROLLBACK') return { rows: [] };
+    if (text.includes('SELECT wr.*, c.status')) {
+      return {
+        rows: [{
+          id: 'w-1',
+          status: state.status,
+          creator_signed: true,
+          platform_signed: false,
+          unsigned_xdr: 'xdr',
+          campaign_id: 'camp-1',
+          campaign_status: 'active',
+        }],
+      };
+    }
+    if (text.includes('SET platform_claimed_at = NOW()')) return { rows: [{ id: 'w-1' }] };
+    if (text.includes("SET unsigned_xdr = $1, platform_signed = TRUE")) {
+      if (failUpdate) throw new Error('db connection lost');
+      state.status = 'submitted';
+      return { rows: [{ id: 'w-1', status: 'submitted', tx_hash: 'tx-hash', campaign_id: 'camp-1' }] };
+    }
+    return { rows: [] };
+  };
+}
+
+test('approve: DB failure after submission returns 500 with tx_hash, retry reconciles without resubmitting', async () => {
+  let submitCalls = 0;
+  let landed = false;
+  const stellarImpl = {
+    submitSignedWithdrawal: async () => {
+      submitCalls += 1;
+      landed = true;
+      return 'tx-hash';
+    },
+    transactionExistsOnHorizon: async () => landed,
+  };
+
+  const first = buildApp({ role: 'admin', queryImpl: approveQueryImpl({ failUpdate: true }), stellarImpl });
+  const r1 = await request(first.app).post('/api/withdrawals/w-1/approve/platform').set('Authorization', 'Bearer t').send({});
+  first.cleanup();
+  assert.equal(r1.status, 500);
+  assert.equal(r1.body.tx_hash, 'tx-hash');
+  assert.equal(submitCalls, 1);
+
+  // Retry: row is still 'pending' in the DB, but the tx is already on Horizon.
+  const second = buildApp({ role: 'admin', queryImpl: approveQueryImpl(), stellarImpl });
+  const r2 = await request(second.app).post('/api/withdrawals/w-1/approve/platform').set('Authorization', 'Bearer t').send({});
+  second.cleanup();
+  assert.equal(r2.status, 200);
+  assert.equal(r2.body.status, 'submitted');
+  assert.equal(r2.body.tx_hash, 'tx-hash');
+  assert.equal(submitCalls, 1, 'retry must not submit a second time');
+});
+
+test('approve: submit error that actually landed on Horizon is reconciled as submitted', async () => {
+  const { app, cleanup } = buildApp({
+    role: 'admin',
+    queryImpl: approveQueryImpl(),
+    stellarImpl: {
+      submitSignedWithdrawal: async () => { throw new Error('timeout'); },
+      transactionExistsOnHorizon: async () => true,
+    },
+  });
+  const res = await request(app).post('/api/withdrawals/w-1/approve/platform').set('Authorization', 'Bearer t').send({});
+  cleanup();
+  assert.equal(res.status, 200);
+  assert.equal(res.body.status, 'submitted');
+});
+
+test('approve: unknown outcome (Horizon lookup fails after submit error) returns 503 and does not mark failed', async () => {
+  const queries = [];
+  const base = approveQueryImpl();
+  const { app, cleanup } = buildApp({
+    role: 'admin',
+    queryImpl: async (text, params) => { queries.push(text); return base(text, params); },
+    stellarImpl: {
+      submitSignedWithdrawal: async () => { throw new Error('timeout'); },
+      transactionExistsOnHorizon: async () => { throw new Error('horizon down'); },
+    },
+  });
+  const res = await request(app).post('/api/withdrawals/w-1/approve/platform').set('Authorization', 'Bearer t').send({});
+  cleanup();
+  assert.equal(res.status, 503);
+  assert.ok(!queries.some((q) => q.includes("SET status = 'failed'")));
+});
+
+test('approve: concurrent approval that loses the claim returns 409 without submitting', async () => {
+  let submitCalls = 0;
+  const base = approveQueryImpl();
+  const { app, cleanup } = buildApp({
+    role: 'admin',
+    queryImpl: async (text, params) => {
+      if (text.includes('SET platform_claimed_at = NOW()')) return { rows: [] };
+      return base(text, params);
+    },
+    stellarImpl: {
+      submitSignedWithdrawal: async () => { submitCalls += 1; return 'tx-hash'; },
+    },
+  });
+  const res = await request(app).post('/api/withdrawals/w-1/approve/platform').set('Authorization', 'Bearer t').send({});
+  cleanup();
+  assert.equal(res.status, 409);
+  assert.equal(submitCalls, 0);
+});
+
+// ---------------------------------------------------------------------------
+// GET /api/withdrawals/campaign/:campaignId, /:id, /:id/events authorization
+// ---------------------------------------------------------------------------
+
+function buildReadQueryImpl() {
+  return async (text, params) => {
+    if (text.includes('FROM campaigns WHERE id')) {
+      if (params && params[0] === 'missing-campaign') return { rows: [] };
+      return { rows: [campaignRow({ id: '11111111-1111-1111-1111-111111111111', creator_id: 'creator-1' })] };
+    }
+    if (text.includes('FROM campaign_members WHERE campaign_id')) {
+      return { rows: [] };
+    }
+    if (text.includes('FROM withdrawal_requests WHERE campaign_id')) {
+      return {
+        rows: [
+          {
+            id: 'w-1',
+            campaign_id: '11111111-1111-1111-1111-111111111111',
+            requested_by: 'creator-1',
+            amount: '10.0000000',
+            destination_key: VALID_DESTINATION,
+            creator_signed: true,
+            platform_signed: false,
+            status: 'pending',
+            denial_reason: null,
+            tx_hash: null,
+            created_at: new Date(),
+          },
+        ],
+      };
+    }
+    if (text.includes('FROM withdrawal_requests WHERE id')) {
+      if (params && params[0] === 'missing-withdrawal') return { rows: [] };
+      return {
+        rows: [
+          {
+            id: 'w-1',
+            campaign_id: '11111111-1111-1111-1111-111111111111',
+            requested_by: 'creator-1',
+            amount: '10.0000000',
+            destination_key: VALID_DESTINATION,
+            creator_signed: true,
+            platform_signed: false,
+            status: 'pending',
+          },
+        ],
+      };
+    }
+    if (text.includes('FROM withdrawal_requests wr WHERE wr.id')) {
+      if (params && params[0] === 'missing-withdrawal') return { rows: [] };
+      return { rows: [{ campaign_id: '11111111-1111-1111-1111-111111111111' }] };
+    }
+    if (text.includes('FROM withdrawal_approval_events e WHERE e.withdrawal_request_id')) {
+      return {
+        rows: [
+          {
+            id: 1,
+            withdrawal_request_id: 'w-1',
+            actor_user_id: 'creator-1',
+            action: 'created',
+            note: 'Initial request',
+            metadata: null,
+            actor_ip: '127.0.0.1',
+            user_agent: 'test',
+            request_id: 'req-1',
+            created_at: new Date(),
+          },
+        ],
+      };
+    }
+    return { rows: [] };
+  };
+}
+
+test('GET /api/withdrawals/campaign/:campaignId authorizes creator', async () => {
+  const { app, cleanup } = buildApp({
+    userId: 'creator-1',
+    role: 'creator',
+    platformApproverUserId: 'platform-user',
+    queryImpl: buildReadQueryImpl(),
+  });
+  const res = await request(app).get('/api/withdrawals/campaign/11111111-1111-1111-1111-111111111111');
+  cleanup();
+  assert.equal(res.status, 200);
+  assert.equal(res.body.length, 1);
+  assert.equal(res.body[0].id, 'w-1');
+});
+
+test('GET /api/withdrawals/campaign/:campaignId authorizes platform approver', async () => {
+  const { app, cleanup } = buildApp({
+    userId: 'platform-user',
+    role: 'admin',
+    platformApproverUserId: 'platform-user',
+    queryImpl: buildReadQueryImpl(),
+  });
+  const res = await request(app).get('/api/withdrawals/campaign/11111111-1111-1111-1111-111111111111');
+  cleanup();
+  assert.equal(res.status, 200);
+  assert.equal(res.body.length, 1);
+});
+
+test('GET /api/withdrawals/campaign/:campaignId denies unrelated admin without platform approver role', async () => {
+  const { app, cleanup } = buildApp({
+    userId: 'unrelated-admin',
+    role: 'admin',
+    platformApproverUserId: 'platform-user',
+    queryImpl: buildReadQueryImpl(),
+  });
+  const res = await request(app).get('/api/withdrawals/campaign/11111111-1111-1111-1111-111111111111');
+  cleanup();
+  assert.equal(res.status, 403);
+});
+
+test('GET /api/withdrawals/campaign/:campaignId denies unrelated user', async () => {
+  const { app, cleanup } = buildApp({
+    userId: 'other-user',
+    role: 'user',
+    platformApproverUserId: 'platform-user',
+    queryImpl: buildReadQueryImpl(),
+  });
+  const res = await request(app).get('/api/withdrawals/campaign/11111111-1111-1111-1111-111111111111');
+  cleanup();
+  assert.equal(res.status, 403);
+});
+
+test('GET /api/withdrawals/:id authorizes creator and platform approver, denies unrelated admin', async () => {
+  const queryImpl = buildReadQueryImpl();
+
+  const creator = buildApp({ userId: 'creator-1', role: 'creator', platformApproverUserId: 'platform-user', queryImpl });
+  const resCreator = await request(creator.app).get('/api/withdrawals/w-1');
+  creator.cleanup();
+  assert.equal(resCreator.status, 200);
+  assert.equal(resCreator.body.id, 'w-1');
+
+  const approver = buildApp({ userId: 'platform-user', role: 'admin', platformApproverUserId: 'platform-user', queryImpl });
+  const resApprover = await request(approver.app).get('/api/withdrawals/w-1');
+  approver.cleanup();
+  assert.equal(resApprover.status, 200);
+
+  const admin = buildApp({ userId: 'unrelated-admin', role: 'admin', platformApproverUserId: 'platform-user', queryImpl });
+  const resAdmin = await request(admin.app).get('/api/withdrawals/w-1');
+  admin.cleanup();
+  assert.equal(resAdmin.status, 403);
+});
+
+test('GET /api/withdrawals/:id/events authorizes creator and platform approver, denies unrelated admin', async () => {
+  const queryImpl = buildReadQueryImpl();
+
+  const creator = buildApp({ userId: 'creator-1', role: 'creator', platformApproverUserId: 'platform-user', queryImpl });
+  const resCreator = await request(creator.app).get('/api/withdrawals/w-1/events');
+  creator.cleanup();
+  assert.equal(resCreator.status, 200);
+  assert.equal(resCreator.body.length, 1);
+
+  const approver = buildApp({ userId: 'platform-user', role: 'admin', platformApproverUserId: 'platform-user', queryImpl });
+  const resApprover = await request(approver.app).get('/api/withdrawals/w-1/events');
+  approver.cleanup();
+  assert.equal(resApprover.status, 200);
+
+  const admin = buildApp({ userId: 'unrelated-admin', role: 'admin', platformApproverUserId: 'platform-user', queryImpl });
+  const resAdmin = await request(admin.app).get('/api/withdrawals/w-1/events');
+  admin.cleanup();
+  assert.equal(resAdmin.status, 403);
 });
