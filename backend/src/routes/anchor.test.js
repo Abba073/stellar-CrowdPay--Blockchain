@@ -8,9 +8,13 @@ function buildApp({ queryImpl, anchorServiceImpl = {}, contributionServiceImpl =
   const router = proxyquire('./anchor', {
     '../config/database': {
       query: queryImpl,
+      // refreshAnchorDeposit runs in a transaction on a pooled client.
+      pool: { connect: async () => ({ query: queryImpl, release: () => {} }) },
     },
     '../config/logger': {
       error: () => {},
+      warn: () => {},
+      info: () => {},
     },
     '../middleware/auth': {
       requireAuth: (req, _res, next) => {

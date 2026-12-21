@@ -143,8 +143,10 @@ test('repeated requests for the same campaign are served from cache', async () =
     return { rows: [activeCampaign] };
   });
 
-  await request(app).get('/api/seo/head').query({ path: `/campaigns/${CAMPAIGN_ID}` });
-  await request(app).get('/api/seo/head').query({ path: `/campaigns/${CAMPAIGN_ID}` });
+  // The cache is keyed by origin (#368), and supertest binds a new port per
+  // request, so pin the Host or every request looks like a new origin.
+  await request(app).get('/api/seo/head').set('Host', 'crowdpay.test').query({ path: `/campaigns/${CAMPAIGN_ID}` });
+  await request(app).get('/api/seo/head').set('Host', 'crowdpay.test').query({ path: `/campaigns/${CAMPAIGN_ID}` });
 
   assert.equal(queries, 1);
 });

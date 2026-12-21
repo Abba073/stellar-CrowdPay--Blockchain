@@ -76,7 +76,9 @@ function renderHead(campaign, origin) {
   return tags.join('\n');
 }
 
-router.get('/head', async (req, res) => {
+// Mounted under /api in index.js, so this serves /api/seo/head: the path
+// nginx SSI requests (frontend/nginx.conf) and API.md documents.
+router.get('/seo/head', async (req, res) => {
   const campaignId = extractCampaignId(req.query.path);
   if (!campaignId) {
     return res.type('text/html').send('');
