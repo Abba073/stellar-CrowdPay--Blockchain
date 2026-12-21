@@ -9,6 +9,20 @@ const { sendErrorResponse } = require('../middleware/errorHandler');
 const ALLOWED_SCOPES = new Set(['read', 'write', 'withdrawals', 'developer', 'full']);
 const PRIVILEGED_SCOPES = new Set(['full', 'developer']);
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_ROTATION_GRACE_HOURS = 24;
+const MAX_ROTATION_GRACE_HOURS = 168;
+
+function expiryFromDays(days) {
+  if (days === undefined || days === null || days === '') return null;
+  return new Date(Date.now() + Number(days) * DAY_MS);
+}
+
+function newRawKey() {
+  const rawKey = `cp_live_${crypto.randomBytes(24).toString('hex')}`;
+  return { rawKey, keyPrefix: `${rawKey.slice(0, 14)}…`, keyHash: hashApiKey(rawKey) };
+}
+
 function normalizeScopes(input, user) {
   if (!input || !Array.isArray(input) || !input.length) {
     return ['read', 'write', 'withdrawals'];
@@ -48,7 +62,8 @@ function normalizeScopes(input, user) {
  */
 router.get('/', requireAuth, async (req, res) => {
   const { rows } = await db.query(
-    `SELECT id, label, scopes, key_prefix, last_used_at, created_at, revoked_at
+    `SELECT id, label, scopes, key_prefix, last_used_at, created_at, revoked_at,
+            expires_at, rotated_from, rotated_at
      FROM api_keys WHERE user_id = $1 ORDER BY created_at DESC`,
     [req.user.userId]
   );
@@ -120,17 +135,99 @@ router.post('/', requireAuth, apiKeyCreateValidation, validateRequestUnprocessab
   const keyPrefix = `${rawKey.slice(0, 14)}…`;
   const keyHash = hashApiKey(rawKey);
 
+  // #555: optional expiry; omitted keeps the old behaviour (never expires).
+  const expiresAt = expiryFromDays(req.body && req.body.expires_in_days);
+
   const { rows } = await db.query(
-    `INSERT INTO api_keys (user_id, key_prefix, key_hash, label, scopes)
-     VALUES ($1, $2, $3, $4, $5)
-     RETURNING id, label, scopes, key_prefix, created_at`,
-    [req.user.userId, keyPrefix, keyHash, label, scopes]
+    `INSERT INTO api_keys (user_id, key_prefix, key_hash, label, scopes, expires_at)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     RETURNING id, label, scopes, key_prefix, created_at, expires_at`,
+    [req.user.userId, keyPrefix, keyHash, label, scopes, expiresAt]
   );
 
   res.status(201).json({
     ...rows[0],
     api_key: rawKey,
     message: 'Store this key securely; it cannot be shown again.',
+  });
+});
+
+/**
+ * @openapi
+ * /api/api-keys/{id}/rotate:
+ *   post:
+ *     summary: Rotate an API key
+ *     description: >
+ *       Issues a replacement key with the same label and scopes and returns it
+ *       once in `api_key`. The old key keeps working for a grace period
+ *       (`grace_period_hours`, default 24, 0 to 168) so integrations can switch
+ *       over, then stops authenticating. Keys created before rotation support
+ *       existed can be rotated too.
+ *     tags: [API Keys]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     requestBody:
+ *       required: false
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               grace_period_hours: { type: integer, minimum: 0, maximum: 168 }
+ *               expires_in_days: { type: integer, minimum: 1, maximum: 365 }
+ *     responses:
+ *       201:
+ *         description: Replacement key created
+ *       400:
+ *         description: Invalid grace period or expiry
+ *       404:
+ *         description: API key not found, revoked, expired or already rotated
+ */
+router.post('/:id/rotate', requireAuth, async (req, res) => {
+  const body = req.body || {};
+  const grace = body.grace_period_hours ?? DEFAULT_ROTATION_GRACE_HOURS;
+  if (!Number.isInteger(grace) || grace < 0 || grace > MAX_ROTATION_GRACE_HOURS) {
+    return sendErrorResponse(res, 400, `grace_period_hours must be an integer from 0 to ${MAX_ROTATION_GRACE_HOURS}`);
+  }
+  const days = body.expires_in_days;
+  if (days !== undefined && days !== null && (!Number.isInteger(days) || days < 1 || days > 365)) {
+    return sendErrorResponse(res, 400, 'expires_in_days must be an integer from 1 to 365');
+  }
+
+  const graceEnds = new Date(Date.now() + grace * 60 * 60 * 1000);
+  // Only an active key that hasn't been rotated already can be rotated, and
+  // the grace period never extends an earlier expiry.
+  const { rows: old } = await db.query(
+    `UPDATE api_keys
+        SET rotated_at = NOW(),
+            expires_at = LEAST(COALESCE(expires_at, $3), $3)
+      WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL AND rotated_at IS NULL
+        AND (expires_at IS NULL OR expires_at > NOW())
+      RETURNING id, label, scopes, expires_at`,
+    [req.params.id, req.user.userId, graceEnds]
+  );
+  if (!old.length) return sendErrorResponse(res, 404, 'API key not found');
+
+  const { rawKey, keyPrefix, keyHash } = newRawKey();
+  const { rows } = await db.query(
+    `INSERT INTO api_keys (user_id, key_prefix, key_hash, label, scopes, expires_at, rotated_from)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
+     RETURNING id, label, scopes, key_prefix, created_at, expires_at, rotated_from`,
+    [req.user.userId, keyPrefix, keyHash, old[0].label, old[0].scopes, expiryFromDays(days), old[0].id]
+  );
+
+  res.status(201).json({
+    ...rows[0],
+    api_key: rawKey,
+    previous_key: { id: old[0].id, expires_at: old[0].expires_at },
+    message: 'Store this key securely; it cannot be shown again. The previous key stops working at previous_key.expires_at.',
   });
 });
 

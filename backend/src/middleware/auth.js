@@ -31,7 +31,7 @@ async function authenticate(req) {
   if (token.startsWith('cp_live_')) {
     const keyHash = hashApiKey(token);
     const { rows } = await db.query(
-      `SELECT id, user_id, scopes FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL`,
+      `SELECT id, user_id, scopes FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > NOW())`,
       [keyHash]
     );
     if (!rows.length) throw new Error('Invalid API key');
