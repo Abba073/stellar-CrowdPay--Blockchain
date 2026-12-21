@@ -12,6 +12,7 @@ const logger = require("../config/logger");
 const { getCampaignBalance } = require("./stellarService");
 const { markContributionIndexed } = require("./stellarTransactionService");
 const { sendContributionReceipt } = require("./emailService");
+const { sendAlert } = require("./alerting");
 const {
   emitWebhookEventForUser,
   emitWebhookEventForCampaign,
@@ -107,6 +108,9 @@ async function replayMissedPayments(campaignId, walletPublicKey) {
   let cursor = await loadCursor(campaignId);
   if (!cursor) return;
 
+  let consecutiveFullBatches = 0;
+  let fullBatchAlertSent = false;
+
   for (;;) {
     let page;
     try {
@@ -122,12 +126,43 @@ async function replayMissedPayments(campaignId, walletPublicKey) {
         wallet_public_key: walletPublicKey,
         campaign_id: campaignId,
         error: err.message,
+        backfill_recommendation:
+          "Run a targeted missed-event backfill before restarting the monitor",
       });
       return;
     }
 
     const records = page.records || [];
     if (!records.length) break;
+
+    if (records.length === 100) {
+      consecutiveFullBatches += 1;
+      logger.info("Ledger missed-event replay batch full", {
+        wallet_public_key: walletPublicKey,
+        campaign_id: campaignId,
+        consecutive_full_batches: consecutiveFullBatches,
+        batch_size: 100,
+      });
+
+      if (consecutiveFullBatches >= 2 && !fullBatchAlertSent) {
+        const context = {
+          wallet_public_key: walletPublicKey,
+          campaign_id: campaignId,
+          consecutive_full_batches: consecutiveFullBatches,
+          batch_size: 100,
+          recommendation:
+            "Investigate replay backlog and run a targeted missed-event backfill",
+        };
+        logger.warn("Ledger missed-event replay batches repeatedly full", context);
+        await sendAlert(
+          "Ledger missed-event replay batches repeatedly full",
+          context,
+        );
+        fullBatchAlertSent = true;
+      }
+    } else {
+      consecutiveFullBatches = 0;
+    }
 
     for (const record of records) {
       await onPaymentRecord(campaignId, walletPublicKey, record);
@@ -454,11 +489,19 @@ async function handlePayment(campaignId, walletPublicKey, payment) {
   async function openStreamForWallet(campaignId, walletPublicKey) {
     const stored = await loadCursor(campaignId);
     const streamCursor = stored || "now";
+    const reconnectAttempt = reconnectAttempts.get(walletPublicKey) || 0;
 
     logger.info("Opening ledger stream", {
       wallet_public_key: walletPublicKey,
       campaign_id: campaignId,
       cursor_mode: stored ? "resumed" : "now",
+      cursor_reset: !stored,
+      stream_restart: reconnectAttempt > 0,
+      reconnect_attempt: reconnectAttempt,
+      ...(!stored && {
+        backfill_recommendation:
+          "Run a targeted missed-event backfill before restarting the monitor",
+      }),
     });
 
     const closeStream = server

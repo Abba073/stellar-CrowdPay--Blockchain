@@ -14,6 +14,36 @@ In development, browse the interactive API docs at `GET /api/docs`.
 
 ## Endpoints
 
+### Campaign member roles and permissions
+
+Campaign membership uses the `campaign_members` table. Accepted members have one
+of these roles:
+
+| Capability | Owner | Platform admin | Editor (`manager`) | Viewer |
+| --- | --- | --- | --- | --- |
+| Create campaign updates | Yes | Yes | Yes | No |
+| Create milestones or upload a cover image | Yes | Yes | No | No |
+| Invite members or change member roles | Yes | Yes | No | No |
+| Remove another member | Yes | Yes | No | No |
+| Leave the campaign | Yes | Yes | Yes | Yes |
+
+Campaign creators are treated as implicit owners. Platform admins bypass the
+campaign member check and receive owner-level access. The `manager` API role is
+the editor role described above; `viewer` is read-only.
+
+Member management endpoints:
+
+- `POST /api/campaigns/:id/members` — owner only; invite an email with `owner`,
+  `manager`, or `viewer` as the role.
+- `GET /api/campaigns/:id/members` — owner only; list accepted and pending
+  members.
+- `PATCH /api/campaigns/:id/members/:userId` — owner only; change a member's
+  role.
+- `DELETE /api/campaigns/:id/members/:userId` — owner/admin can remove another
+  member; any member can remove themselves.
+- `POST /api/campaigns/:id/members/accept` — authenticated; accept an invitation
+  with its token.
+
 ### `GET /api/users/me`
 
 Authenticated. Returns the current profile, including `email_verified` (boolean), `kyc_status` (`unverified`, `pending`, `verified`, `rejected`) and `kyc_completed_at`.

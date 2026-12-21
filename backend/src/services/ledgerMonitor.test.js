@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const proxyquire = require('proxyquire').noCallThru();
 
-function buildLedgerMonitor(mockQuery) {
+function buildLedgerMonitor(mockQuery, options = {}) {
   const updates = [];
   const wrappedQuery = async (text, params) => {
     if (text.includes('UPDATE campaigns') && text.includes('raised_amount = raised_amount +')) {
@@ -32,8 +32,9 @@ function buildLedgerMonitor(mockQuery) {
 
   const ledgerMonitor = proxyquire('./ledgerMonitor', {
     '../config/database': mockDb,
-    '../config/stellar': { server: {} },
+    '../config/stellar': { server: options.server || {} },
     './stellarService': { getCampaignBalance: async () => ({}) },
+    './alerting': { sendAlert: options.sendAlert || (async () => {}) },
     './webhookDispatcher': {
       emitWebhookEventForUser: async () => {},
       emitWebhookEventForCampaign: async () => {},
@@ -128,4 +129,52 @@ test('handlePayment accepts contributions on funded campaigns', async () => {
   });
 
   assert.equal(insertCalled, true);
+});
+
+test('watchCampaignWallet alerts when missed-event replay batches repeatedly fill', async () => {
+  const alerts = [];
+  let callCount = 0;
+  const records = Array.from({ length: 100 }, (_, index) => ({
+    to: 'OTHER',
+    paging_token: `token-${index}`,
+  }));
+  const server = {
+    payments: () => ({
+      forAccount: () => ({
+        cursor: () => ({
+          order: () => ({
+            limit: () => ({
+              call: async () => {
+                callCount += 1;
+                return {
+                  records: callCount <= 2 ? records : [],
+                  paging_token: `page-${callCount}`,
+                };
+              },
+            }),
+          }),
+          stream: () => () => {},
+        }),
+      }),
+    }),
+  };
+  const mockQuery = async (text) => {
+    if (text.includes('SELECT last_cursor')) {
+      return { rows: [{ last_cursor: 'cursor-1' }] };
+    }
+    if (text.includes('INSERT INTO ledger_stream_cursors')) {
+      return { rows: [] };
+    }
+    return { rows: [] };
+  };
+  const { ledgerMonitor } = buildLedgerMonitor(mockQuery, {
+    server,
+    sendAlert: async (message, context) => alerts.push({ message, context }),
+  });
+
+  await ledgerMonitor.watchCampaignWallet('camp-1', 'GWALLET');
+
+  assert.equal(alerts.length, 1);
+  assert.equal(alerts[0].message, 'Ledger missed-event replay batches repeatedly full');
+  assert.equal(alerts[0].context.consecutive_full_batches, 2);
 });

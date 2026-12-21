@@ -1,6 +1,7 @@
 const db = require('../config/database');
 const { getCampaignBalance } = require('./stellarService');
 const logger = require('../config/logger');
+const { sendAlert } = require('./alerting');
 
 async function reconcileCampaign(campaign) {
   try {
@@ -19,6 +20,14 @@ async function reconcileCampaign(campaign) {
 
     if (Math.abs(liveBalance - dbBalance) > 0.0000001) {
       logger.warn(`[reconcile] Campaign ${campaign.id}: DB=${dbBalance} vs chain=${liveBalance}. Updating.`);
+      await sendAlert('Campaign balance reconciliation drift detected', {
+        campaign_id: campaign.id,
+        wallet_public_key: campaign.wallet_public_key,
+        asset_type: campaign.asset_type,
+        db_balance: dbBalance,
+        chain_balance: liveBalance,
+        drift_direction: liveBalance > dbBalance ? 'chain_ahead' : 'db_ahead',
+      });
       await db.query(
         `UPDATE campaigns SET raised_amount = $1 WHERE id = $2`,
         [liveBalance, campaign.id]
