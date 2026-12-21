@@ -30,6 +30,49 @@ const { sendErrorResponse } = require('../middleware/errorHandler');
 
 const ALLOWED_CAMPAIGN_STATUS_FOR_REQUEST = ['active', 'funded'];
 
+function withdrawalDestinationPolicyError(amount, destinationKey, creatorPublicKey) {
+  const thresholdValue = process.env.WITHDRAWAL_HIGH_VALUE_THRESHOLD;
+  if (!thresholdValue) return null;
+
+  const threshold = Number(thresholdValue);
+  if (!Number.isFinite(threshold) || threshold <= 0) {
+    return 'Withdrawal high-value threshold configuration is invalid';
+  }
+  if (Number(amount) < threshold) return null;
+
+  const allowlist = (process.env.WITHDRAWAL_DESTINATION_ALLOWLIST || '')
+    .split(',')
+    .map((key) => key.trim())
+    .filter(Boolean);
+  if (allowlist.length && !allowlist.includes(destinationKey)) {
+    return 'High-value withdrawal destination is not on the configured allowlist';
+  }
+
+  if (
+    process.env.WITHDRAWAL_REQUIRE_CREATOR_DESTINATION_CONFIRMATION === 'true'
+    && destinationKey !== creatorPublicKey
+  ) {
+    return 'High-value withdrawal destination must match the creator-owned wallet';
+  }
+
+  return null;
+}
+
+function parseWithdrawalReason(body, fallbackCode) {
+  const rawReason = body && body.reason;
+  if (typeof rawReason === 'string') {
+    const detail = rawReason.trim();
+    return detail ? { code: fallbackCode, detail } : null;
+  }
+  if (!rawReason || typeof rawReason !== 'object') return null;
+
+  const code = typeof rawReason.code === 'string' ? rawReason.code.trim() : '';
+  const detailValue = rawReason.detail ?? rawReason.details;
+  const detail = typeof detailValue === 'string' ? detailValue.trim() : '';
+  if (!code || !detail) return null;
+  return { code, detail };
+}
+
 /** Fail closed when PLATFORM_APPROVER_USER_ID is unset. */
 function canPerformPlatformSignature(userId) {
   if (!process.env.PLATFORM_APPROVER_USER_ID) return false;
@@ -205,6 +248,15 @@ router.post('/request', requireAuth, idempotency, withdrawalValidation, validate
     [req.user.userId]
   );
   const creatorPublicKey = creatorRows[0].wallet_public_key;
+
+  const destinationPolicyError = withdrawalDestinationPolicyError(
+    amount,
+    destination_key,
+    creatorPublicKey
+  );
+  if (destinationPolicyError) {
+    return sendErrorResponse(res, 403, destinationPolicyError);
+  }
 
   let multisig;
   let xdr;
@@ -691,8 +743,101 @@ router.post('/:id/approve/platform', requireAuth, requirePlatformApprover, platf
 // Deprecated alias of POST /:id/approve/platform (see API.md).
 router.post('/:id/approve', requireAuth, requirePlatformApprover, platformApproveHandler);
 
+router.post('/:id/rebuild', requireAuth, async (req, res) => {
+  const { rows: requests } = await db.query(
+    `SELECT wr.*, c.wallet_public_key, c.asset_type
+     FROM withdrawal_requests wr
+     JOIN campaigns c ON c.id = wr.campaign_id
+     WHERE wr.id = $1`,
+    [req.params.id]
+  );
+  if (!requests.length) return sendErrorResponse(res, 404, 'Withdrawal request not found');
+  const requestRow = requests[0];
+
+  const isOwner = await checkOwnerAccess(req, requestRow.campaign_id);
+  if (!isOwner) {
+    return sendErrorResponse(res, 403, 'Only campaign owners can rebuild this request');
+  }
+  if (requestRow.status !== 'pending') {
+    return sendErrorResponse(res, 409, 'Only pending requests can be rebuilt');
+  }
+  if (requestRow.platform_signed) {
+    return sendErrorResponse(res, 409, 'A platform-signed request cannot be rebuilt');
+  }
+  if (!isXdrExpired(requestRow.unsigned_xdr)) {
+    return sendErrorResponse(res, 409, 'Withdrawal XDR is not expired');
+  }
+
+  let xdr;
+  try {
+    xdr = await buildWithdrawalTransaction({
+      campaignWalletPublicKey: requestRow.wallet_public_key,
+      destinationPublicKey: requestRow.destination_key,
+      amount: requestRow.amount,
+      asset: requestRow.asset_type,
+    });
+  } catch (err) {
+    logger.error('Withdrawal XDR rebuild failed', {
+      withdrawal_id: req.params.id,
+      error: err.message,
+    });
+    return sendErrorResponse(res, 502, 'Could not rebuild withdrawal transaction');
+  }
+
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows: updated } = await client.query(
+      `UPDATE withdrawal_requests
+       SET unsigned_xdr = $1, creator_signed = FALSE, platform_signed = FALSE,
+           platform_claimed_at = NULL
+       WHERE id = $2 AND status = 'pending' AND platform_signed = FALSE
+       RETURNING *`,
+      [xdr, req.params.id]
+    );
+    if (!updated.length) {
+      await client.query('ROLLBACK');
+      return sendErrorResponse(res, 409, 'Withdrawal request changed; refresh and try again.');
+    }
+    await client.query(
+      `UPDATE stellar_transactions
+       SET status = 'pending_signatures', unsigned_xdr = $1, signed_xdr = NULL,
+           tx_hash = NULL, failure_reason = NULL, updated_at = NOW()
+       WHERE withdrawal_request_id = $2 AND kind = 'withdrawal'`,
+      [xdr, req.params.id]
+    );
+    await logWithdrawalEvent(client, {
+      withdrawalRequestId: req.params.id,
+      actorUserId: req.user.userId,
+      action: 'requested',
+      note: 'Withdrawal XDR rebuilt',
+      metadata: {
+        rebuilt: true,
+        amount: requestRow.amount,
+        destination_key: requestRow.destination_key,
+        asset_type: requestRow.asset_type,
+      },
+      ...requestAuditContext(req),
+    });
+    await client.query('COMMIT');
+    res.json(updated[0]);
+  } catch (err) {
+    await client.query('ROLLBACK');
+    logger.error('Withdrawal XDR rebuild persistence failed', {
+      withdrawal_id: req.params.id,
+      error: err.message,
+    });
+    sendErrorResponse(res, 500, 'Could not rebuild withdrawal request');
+  } finally {
+    client.release();
+  }
+});
+
 router.post('/:id/cancel', requireAuth, async (req, res) => {
-  const reason = (req.body && req.body.reason) || 'Cancelled by creator';
+  const reason = parseWithdrawalReason(req.body, 'creator_cancelled');
+  if (!reason) {
+    return sendErrorResponse(res, 400, 'A structured reason with code and detail is required');
+  }
 
   const { rows: requests } = await db.query(
     `SELECT wr.*, c.creator_id
@@ -723,7 +868,7 @@ router.post('/:id/cancel', requireAuth, async (req, res) => {
        SET status = 'denied', denial_reason = $1
        WHERE id = $2 AND status = 'pending' AND creator_signed = FALSE
        RETURNING *`,
-      [reason, req.params.id]
+      [reason.detail, req.params.id]
     );
     if (!updated.length) {
       await client.query('ROLLBACK');
@@ -733,8 +878,8 @@ router.post('/:id/cancel', requireAuth, async (req, res) => {
       withdrawalRequestId: req.params.id,
       actorUserId: req.user.userId,
       action: 'creator_cancelled',
-      note: reason,
-      metadata: {},
+      note: reason.detail,
+      metadata: { reason },
       ...requestAuditContext(req),
     });
     await client.query('COMMIT');
@@ -763,13 +908,19 @@ router.post('/:id/reject', requireAuth, requirePlatformApprover, async (req, res
    *         required: true
    *         schema: { type: string }
    *     requestBody:
-   *       required: false
+   *       required: true
    *       content:
    *         application/json:
    *           schema:
    *             type: object
+   *             required: [reason]
    *             properties:
-   *               reason: { type: string }
+   *               reason:
+   *                 type: object
+   *                 required: [code, detail]
+   *                 properties:
+   *                   code: { type: string }
+   *                   detail: { type: string }
    *     responses:
    *       200:
    *         description: OK
@@ -778,7 +929,10 @@ router.post('/:id/reject', requireAuth, requirePlatformApprover, async (req, res
    *       403:
    *         description: Forbidden
    */
-  const reason = (req.body && req.body.reason) || 'Rejected by platform';
+  const reason = parseWithdrawalReason(req.body, 'platform_rejected');
+  if (!reason) {
+    return sendErrorResponse(res, 400, 'A structured reason with code and detail is required');
+  }
 
   const { rows: requests } = await db.query(
     'SELECT * FROM withdrawal_requests WHERE id = $1',
@@ -806,7 +960,7 @@ router.post('/:id/reject', requireAuth, requirePlatformApprover, async (req, res
        WHERE id = $2 AND status = 'pending' AND creator_signed = TRUE AND platform_signed = FALSE
          AND platform_claimed_at IS NULL
        RETURNING *`,
-      [reason, req.params.id]
+      [reason.detail, req.params.id]
     );
     if (!updated.length) {
       await client.query('ROLLBACK');
@@ -816,8 +970,8 @@ router.post('/:id/reject', requireAuth, requirePlatformApprover, async (req, res
       withdrawalRequestId: req.params.id,
       actorUserId: req.user.userId,
       action: 'platform_rejected',
-      note: reason,
-      metadata: {},
+      note: reason.detail,
+      metadata: { reason },
       ...requestAuditContext(req),
     });
     await client.query('COMMIT');
@@ -830,12 +984,12 @@ router.post('/:id/reject', requireAuth, requirePlatformApprover, async (req, res
       sendEmailSafe({
         to: cRows[0].email,
         subject: 'Withdrawal Rejected',
-        text: `Your withdrawal request has been rejected by the platform. Reason: ${reason}`
+        text: `Your withdrawal request has been rejected by the platform. Reason: ${reason.detail}`
       });
       createNotification(cRows[0].creator_id, {
         type: 'withdrawal_rejected',
         title: 'Withdrawal rejected',
-        body: `Your withdrawal request was rejected. Reason: ${reason}`,
+        body: `Your withdrawal request was rejected. Reason: ${reason.detail}`,
         link: `/campaigns/${requestRow.campaign_id}`,
       }).catch(() => {});
     }

@@ -510,6 +510,10 @@ Body:
 - `destination_key` (required)
 - `amount` (required)
 
+When `WITHDRAWAL_HIGH_VALUE_THRESHOLD` is set, withdrawals at or above that amount
+are subject to optional `WITHDRAWAL_DESTINATION_ALLOWLIST` and
+`WITHDRAWAL_REQUIRE_CREATOR_DESTINATION_CONFIRMATION` checks.
+
 Returns `201` with withdrawal request (`creator_signed=false`, `platform_signed=false`, `status=pending`).
 
 Appends an audit row to `withdrawal_approval_events` with action `requested`.
@@ -550,11 +554,17 @@ Success:
 
 ### `POST /api/withdrawals/:id/cancel`
 
-Creator-only. Cancels a **pending** request **before** creator signature (`creator_signed=false`). Sets `status=denied` and stores optional `reason` in `denial_reason`. Logs `creator_cancelled`.
+Creator-only. Cancels a **pending** request **before** creator signature (`creator_signed=false`). Sets `status=denied` and stores the structured `reason` in `denial_reason` and audit metadata. Body: `{ "reason": { "code": "...", "detail": "..." } }`. Logs `creator_cancelled`.
 
 ### `POST /api/withdrawals/:id/reject`
 
-Platform-only (same rules as platform approve). Rejects a **pending** request **after** creator has signed and **before** platform signature. Sets `status=denied`. Body optional: `{ "reason": "..." }`. Logs `platform_rejected`.
+Platform-only (same rules as platform approve). Rejects a **pending** request **after** creator has signed and **before** platform signature. Sets `status=denied`. Body: `{ "reason": { "code": "...", "detail": "..." } }`. Logs `platform_rejected`.
+
+### `POST /api/withdrawals/:id/rebuild`
+
+Creator-only. Rebuilds an expired pending XDR with the original amount, destination,
+and campaign asset. Clears the creator signature so the fresh XDR must be signed again.
+The previous XDR is replaced atomically and the audit timeline records the rebuild.
 
 ### `GET /api/withdrawals/campaign/:campaignId`
 

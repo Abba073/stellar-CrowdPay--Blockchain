@@ -9,7 +9,7 @@ import RelativeTime from './RelativeTime';
 const ELIGIBLE = ['active', 'funded'];
 
 function statusLabel(row, isExpired) {
-  if (isExpired) return 'Expired — please re-request';
+  if (isExpired) return 'Expired — rebuild required';
   if (row.status === 'pending') {
     if (!row.creator_signed) return 'Awaiting creator signature';
     if (!row.platform_signed) return 'Awaiting platform release';
@@ -153,6 +153,11 @@ export default function WithdrawalsSection({ campaign, milestones = [], user, on
     setError('');
     try {
       await fn();
+      setExpiredIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
       await refresh();
       onReleased?.();
       if (successMessage) toast?.(successMessage, 'success');
@@ -188,7 +193,11 @@ export default function WithdrawalsSection({ campaign, milestones = [], user, on
       await api.approveWithdrawalCreator(id, { signed_xdr: signed.signedTxXdr });
       await refresh();
     } catch (err) {
-      setError(err.message || 'Could not sign with Freighter');
+      if (err.status === 410) {
+        setExpiredIds((prev) => new Set([...prev, id]));
+      } else {
+        setError(err.message || 'Could not sign with Freighter');
+      }
     } finally {
       setBusyId(null);
     }
@@ -440,8 +449,25 @@ export default function WithdrawalsSection({ campaign, milestones = [], user, on
                     style={{ marginTop: '0.5rem', fontSize: '0.8rem' }}
                     role="alert"
                   >
-                    This withdrawal XDR has expired. Please cancel this request and submit a new
-                    one.
+                    This withdrawal XDR has expired. Rebuild it to create a fresh transaction and
+                    sign again.
+                    {isCreator && (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        disabled={busyId === row.id}
+                        onClick={() =>
+                          runAction(
+                            row.id,
+                            () => api.rebuildWithdrawal(row.id),
+                            'Withdrawal XDR rebuilt'
+                          )
+                        }
+                        style={{ marginLeft: '0.5rem', fontSize: '0.8rem' }}
+                      >
+                        Rebuild XDR
+                      </button>
+                    )}
                   </div>
                 )}
                 {row.denial_reason && (
@@ -514,8 +540,14 @@ export default function WithdrawalsSection({ campaign, milestones = [], user, on
                         if (!ok) return;
                         runAction(
                           row.id,
-                          () => api.cancelWithdrawal(row.id, { reason: 'Cancelled by creator' }),
-                          'Withdrawal cancelled',
+                          () =>
+                            api.cancelWithdrawal(row.id, {
+                              reason: {
+                                code: 'creator_cancelled',
+                                detail: 'Cancelled by creator',
+                              },
+                            }),
+                          'Withdrawal cancelled'
                         );
                       }}
                       style={{ fontSize: '0.8rem' }}
@@ -595,7 +627,10 @@ export default function WithdrawalsSection({ campaign, milestones = [], user, on
                                   row.id,
                                   () =>
                                     api.rejectWithdrawal(row.id, {
-                                      reason: rejectReason || 'Rejected by platform',
+                                      reason: {
+                                        code: 'platform_rejected',
+                                        detail: rejectReason || 'Rejected by platform',
+                                      },
                                     }),
                                   'Withdrawal rejected'
                                 );

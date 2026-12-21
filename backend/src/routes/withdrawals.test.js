@@ -190,6 +190,83 @@ test('POST /api/withdrawals/request creates pending request and logs event', asy
   assert.ok(calls.some((c) => c.includes('INSERT INTO stellar_transactions')));
 });
 
+test('POST /api/withdrawals/request blocks high-value destination outside allowlist', async () => {
+  const previousThreshold = process.env.WITHDRAWAL_HIGH_VALUE_THRESHOLD;
+  const previousAllowlist = process.env.WITHDRAWAL_DESTINATION_ALLOWLIST;
+  process.env.WITHDRAWAL_HIGH_VALUE_THRESHOLD = '50';
+  process.env.WITHDRAWAL_DESTINATION_ALLOWLIST = VALID_DESTINATION;
+
+  try {
+    const { app, cleanup } = buildApp({
+      queryImpl: async (text) => {
+        if (text.includes('FROM campaigns WHERE id')) return { rows: [campaignRow()] };
+        if (text.includes('FROM disputes')) return { rows: [] };
+        if (text.includes('FROM withdrawal_requests')) return { rows: [] };
+        if (text.includes('wallet_public_key FROM users')) {
+          return { rows: [{ wallet_public_key: 'GCREATOR' }] };
+        }
+        return { rows: [] };
+      },
+    });
+    const response = await request(app)
+      .post('/api/withdrawals/request')
+      .set('Authorization', 'Bearer token')
+      .send({
+        campaign_id: '11111111-1111-1111-1111-111111111111',
+        destination_key: TAMPERED_DESTINATION,
+        amount: '100',
+      });
+    cleanup();
+    assert.equal(response.status, 403);
+    assert.match(response.body.error.message, /allowlist/i);
+  } finally {
+    if (previousThreshold === undefined) delete process.env.WITHDRAWAL_HIGH_VALUE_THRESHOLD;
+    else process.env.WITHDRAWAL_HIGH_VALUE_THRESHOLD = previousThreshold;
+    if (previousAllowlist === undefined) delete process.env.WITHDRAWAL_DESTINATION_ALLOWLIST;
+    else process.env.WITHDRAWAL_DESTINATION_ALLOWLIST = previousAllowlist;
+  }
+});
+
+test('POST /api/withdrawals/request requires creator-owned destination for high-value withdrawals', async () => {
+  const previousThreshold = process.env.WITHDRAWAL_HIGH_VALUE_THRESHOLD;
+  const previousConfirmation = process.env.WITHDRAWAL_REQUIRE_CREATOR_DESTINATION_CONFIRMATION;
+  process.env.WITHDRAWAL_HIGH_VALUE_THRESHOLD = '50';
+  process.env.WITHDRAWAL_REQUIRE_CREATOR_DESTINATION_CONFIRMATION = 'true';
+
+  try {
+    const { app, cleanup } = buildApp({
+      queryImpl: async (text) => {
+        if (text.includes('FROM campaigns WHERE id')) return { rows: [campaignRow()] };
+        if (text.includes('FROM disputes')) return { rows: [] };
+        if (text.includes('FROM withdrawal_requests')) return { rows: [] };
+        if (text.includes('wallet_public_key FROM users')) {
+          return { rows: [{ wallet_public_key: 'GCREATOR' }] };
+        }
+        return { rows: [] };
+      },
+    });
+    const response = await request(app)
+      .post('/api/withdrawals/request')
+      .set('Authorization', 'Bearer token')
+      .send({
+        campaign_id: '11111111-1111-1111-1111-111111111111',
+        destination_key: VALID_DESTINATION,
+        amount: '100',
+      });
+    cleanup();
+    assert.equal(response.status, 403);
+    assert.match(response.body.error.message, /creator-owned/i);
+  } finally {
+    if (previousThreshold === undefined) delete process.env.WITHDRAWAL_HIGH_VALUE_THRESHOLD;
+    else process.env.WITHDRAWAL_HIGH_VALUE_THRESHOLD = previousThreshold;
+    if (previousConfirmation === undefined) {
+      delete process.env.WITHDRAWAL_REQUIRE_CREATOR_DESTINATION_CONFIRMATION;
+    } else {
+      process.env.WITHDRAWAL_REQUIRE_CREATOR_DESTINATION_CONFIRMATION = previousConfirmation;
+    }
+  }
+});
+
 test('POST /api/withdrawals/request blocks when campaign not active or funded', async () => {
   const { app, cleanup } = buildApp({
     role: 'admin',
@@ -439,9 +516,24 @@ test('POST /api/withdrawals/:id/cancel denies after creator signed', async () =>
   assert.equal(response.status, 409);
 });
 
-test('POST /api/withdrawals/:id/cancel succeeds before creator signs', async () => {
+test('POST /api/withdrawals/:id/cancel requires a structured reason', async () => {
   const { app, cleanup } = buildApp({
-    queryImpl: async (text) => {
+    queryImpl: async () => ({ rows: [] }),
+  });
+
+  const response = await request(app)
+    .post('/api/withdrawals/w-1/cancel')
+    .set('Authorization', 'Bearer token')
+    .send({});
+
+  cleanup();
+  assert.equal(response.status, 400);
+});
+
+test('POST /api/withdrawals/:id/cancel succeeds before creator signs', async () => {
+  let eventParams;
+  const { app, cleanup } = buildApp({
+    queryImpl: async (text, params) => {
       if (text === 'BEGIN' || text === 'COMMIT' || text === 'ROLLBACK') return { rows: [] };
       if (text.includes('SELECT creator_id FROM campaigns WHERE id')) {
         return { rows: [{ creator_id: 'creator-1' }] };
@@ -460,7 +552,10 @@ test('POST /api/withdrawals/:id/cancel succeeds before creator signs', async () 
       if (text.includes("SET status = 'denied'")) {
         return { rows: [{ id: 'w-1', status: 'denied', denial_reason: 'x' }] };
       }
-      if (text.includes('INSERT INTO withdrawal_approval_events')) return { rows: [] };
+      if (text.includes('INSERT INTO withdrawal_approval_events')) {
+        eventParams = params;
+        return { rows: [] };
+      }
       return { rows: [] };
     },
   });
@@ -468,18 +563,22 @@ test('POST /api/withdrawals/:id/cancel succeeds before creator signs', async () 
   const response = await request(app)
     .post('/api/withdrawals/w-1/cancel')
     .set('Authorization', 'Bearer token')
-    .send({ reason: 'Wrong destination' });
+    .send({ reason: { code: 'wrong_destination', detail: 'Wrong destination' } });
 
   cleanup();
   assert.equal(response.status, 200);
   assert.equal(response.body.status, 'denied');
+  assert.deepEqual(JSON.parse(eventParams[4]), {
+    reason: { code: 'wrong_destination', detail: 'Wrong destination' },
+  });
 });
 
 test('POST /api/withdrawals/:id/reject marks denied after creator signed', async () => {
+  let eventParams;
   const { app, cleanup } = buildApp({
     userId: 'platform-user',
     role: 'admin',
-    queryImpl: async (text) => {
+    queryImpl: async (text, params) => {
       if (text === 'BEGIN' || text === 'COMMIT' || text === 'ROLLBACK') return { rows: [] };
       if (text.includes('SELECT * FROM withdrawal_requests WHERE id')) {
         return {
@@ -494,7 +593,10 @@ test('POST /api/withdrawals/:id/reject marks denied after creator signed', async
       if (text.includes("SET status = 'denied'")) {
         return { rows: [{ id: 'w-1', status: 'denied' }] };
       }
-      if (text.includes('INSERT INTO withdrawal_approval_events')) return { rows: [] };
+      if (text.includes('INSERT INTO withdrawal_approval_events')) {
+        eventParams = params;
+        return { rows: [] };
+      }
       return { rows: [] };
     },
   });
@@ -502,11 +604,71 @@ test('POST /api/withdrawals/:id/reject marks denied after creator signed', async
   const response = await request(app)
     .post('/api/withdrawals/w-1/reject')
     .set('Authorization', 'Bearer t')
-    .send({ reason: 'Compliance hold' });
+    .send({ reason: { code: 'compliance_hold', detail: 'Compliance hold' } });
 
   cleanup();
   assert.equal(response.status, 200);
   assert.equal(response.body.status, 'denied');
+  assert.deepEqual(JSON.parse(eventParams[4]), {
+    reason: { code: 'compliance_hold', detail: 'Compliance hold' },
+  });
+});
+
+test('POST /api/withdrawals/:id/rebuild replaces expired XDR and clears creator signature', async () => {
+  const calls = [];
+  const { app, cleanup } = buildApp({
+    queryImpl: async (text, params) => {
+      calls.push({ text, params });
+      if (text === 'BEGIN' || text === 'COMMIT' || text === 'ROLLBACK') return { rows: [] };
+      if (text.includes('SELECT wr.*, c.wallet_public_key')) {
+        return {
+          rows: [{
+            id: 'w-expired',
+            campaign_id: '11111111-1111-1111-1111-111111111111',
+            amount: '10.0000000',
+            destination_key: VALID_DESTINATION,
+            unsigned_xdr: 'xdr-expired',
+            creator_signed: true,
+            platform_signed: false,
+            status: 'pending',
+            wallet_public_key: 'GCAMPAIGN',
+            asset_type: 'USDC',
+          }],
+        };
+      }
+      if (text.includes('SELECT creator_id FROM campaigns WHERE id')) {
+        return { rows: [{ creator_id: 'creator-1' }] };
+      }
+      if (text.includes('UPDATE withdrawal_requests')) {
+        return { rows: [{ id: 'w-expired', status: 'pending', creator_signed: false }] };
+      }
+      if (text.includes('UPDATE stellar_transactions')) return { rows: [] };
+      if (text.includes('INSERT INTO withdrawal_approval_events')) return { rows: [] };
+      return { rows: [] };
+    },
+    stellarImpl: {
+      isXdrExpired: () => true,
+      buildWithdrawalTransaction: async () => 'xdr-fresh',
+    },
+  });
+
+  const response = await request(app)
+    .post('/api/withdrawals/w-expired/rebuild')
+    .set('Authorization', 'Bearer token')
+    .send({});
+
+  cleanup();
+  assert.equal(response.status, 200);
+  assert.equal(response.body.creator_signed, false);
+  assert.ok(calls.some(({ text, params }) =>
+    text.includes('UPDATE withdrawal_requests')
+    && params[0] === 'xdr-fresh'
+    && params[1] === 'w-expired'
+  ));
+  assert.ok(calls.some(({ text, params }) =>
+    text.includes('UPDATE stellar_transactions')
+    && params[0] === 'xdr-fresh'
+  ));
 });
 
 test('POST /api/withdrawals/:id/approve/platform logs failure when Stellar rejects', async () => {
