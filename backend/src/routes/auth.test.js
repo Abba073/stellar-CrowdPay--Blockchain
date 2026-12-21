@@ -51,8 +51,11 @@ function buildAuthModule(overrides = {}) {
       if (text.includes('UPDATE refresh_tokens SET revoked_at = NOW() WHERE token_hash = $1')) {
         const [tokenHash] = params;
         const record = tokensDb.get(tokenHash);
-        if (record) record.revoked_at = new Date();
-        return { rows: [] };
+        // The rotation claim only matches a token that is not yet revoked.
+        const conditional = text.includes('revoked_at IS NULL');
+        const matched = record && (!conditional || record.revoked_at === null);
+        if (matched) record.revoked_at = new Date();
+        return { rows: matched ? [{ id: record.id }] : [] };
       }
       if (text.includes('UPDATE refresh_tokens SET revoked_at = NOW() WHERE family_id = $1')) {
         const [familyId] = params;
@@ -200,8 +203,11 @@ function buildHttpApp(opts = {}) {
       if (text.includes('UPDATE refresh_tokens SET revoked_at = NOW() WHERE token_hash')) {
         const [tokenHash] = params;
         const record = tokensDb.get(tokenHash);
-        if (record) record.revoked_at = new Date();
-        return { rows: [] };
+        // The rotation claim only matches a token that is not yet revoked.
+        const conditional = text.includes('revoked_at IS NULL');
+        const matched = record && (!conditional || record.revoked_at === null);
+        if (matched) record.revoked_at = new Date();
+        return { rows: matched ? [{ id: record.id }] : [] };
       }
       // refresh_tokens UPDATE (revoke by family)
       if (text.includes('UPDATE refresh_tokens SET revoked_at = NOW() WHERE family_id')) {

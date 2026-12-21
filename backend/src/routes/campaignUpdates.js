@@ -106,7 +106,9 @@ function parsePagination(req, res) {
   return { limit, offset };
 }
 
-async function requireCampaignCreator(req, res, next) {
+// Wrapped so a database error reaches the error handler instead of leaving
+// the request hanging (Express 4 does not catch rejected middleware).
+const requireCampaignCreator = asyncHandler(async (req, res, next) => {
   const campaignId = req.params.id;
 
   const { rows } = await db.query(
@@ -124,7 +126,7 @@ async function requireCampaignCreator(req, res, next) {
 
   req.campaign = rows[0];
   next();
-}
+});
 
 // Public: list updates newest first
 router.get(
