@@ -308,6 +308,7 @@ export const api = {
   approveWithdrawalCreator: (id, body) =>
     request('POST', `/withdrawals/${id}/approve/creator`, body || {}),
   approveWithdrawalPlatform: (id) => request('POST', `/withdrawals/${id}/approve/platform`, {}),
+  rebuildWithdrawal: (id) => request('POST', `/withdrawals/${id}/rebuild`, {}),
   cancelWithdrawal: (id, body) => request('POST', `/withdrawals/${id}/cancel`, body || {}),
   rejectWithdrawal: (id, body) => request('POST', `/withdrawals/${id}/reject`, body || {}),
   getWithdrawalEvents: (id) => request('GET', `/withdrawals/${id}/events`),
