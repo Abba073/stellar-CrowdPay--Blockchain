@@ -157,7 +157,7 @@ const cookieParser = require('cookie-parser');
 const logger = require('./config/logger');
 const { requestIdMiddleware } = require('./middleware/requestId');
 const { requestLogger } = require('./middleware/requestLogger');
-const { originCheck } = require('./middleware/originCheck');
+const { originCheck, cookieOriginCheck } = require('./middleware/originCheck');
 const { normalizeErrorResponse, errorHandler, sendErrorResponse } = require('./middleware/errorHandler');
 const { startLedgerMonitor, getLedgerStreamHealth } = require('./services/ledgerMonitor');
 const { refreshActiveCampaignStatuses } = require('./services/campaignStatusService');
@@ -266,6 +266,8 @@ const globalApiLimiter = rateLimit({
 });
 app.use('/api', globalApiLimiter);
 app.use('/api', originCheck);
+// Cookie-authenticated writes must carry an allowlisted Origin/Referer (#553).
+app.use('/api', cookieOriginCheck);
 
 // Swagger is the single source of truth for the API surface. The spec is
 // assembled from the JSDoc annotations in the route files so that the docs

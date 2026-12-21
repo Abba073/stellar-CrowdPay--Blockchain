@@ -184,6 +184,13 @@ Unsupported theme or size values, and an empty CTA label, use their defaults. Em
 
 ## Operations
 
+### Security audit trails & CSRF
+
+Admins can list login lockouts, read the login audit trail and unlock accounts under `/api/admin/security/*`;
+every API-key request is recorded with its key, endpoint class, outcome and a redacted IP/user agent. Cookie-
+authenticated writes must carry an allowlisted `Origin`. The CSRF review, endpoints and stored fields are in
+[`backend/docs/security-csrf-and-audit.md`](backend/docs/security-csrf-and-audit.md).
+
 ### Database backups & restore
 
 The production PostgreSQL database holds custodial wallet ciphertexts and KYC references, so it is backed up

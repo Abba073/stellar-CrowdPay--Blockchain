@@ -5,6 +5,7 @@ const { requireAuth } = require('../middleware/auth');
 const { hashApiKey } = require('../middleware/auth');
 const { apiKeyCreateValidation, validateRequestUnprocessable } = require('../middleware/requestSchemas');
 const { sendErrorResponse } = require('../middleware/errorHandler');
+const { listApiKeyUsage, OUTCOMES: USAGE_OUTCOMES } = require('../services/apiKeyUsage');
 
 const ALLOWED_SCOPES = new Set(['read', 'write', 'withdrawals', 'developer', 'full']);
 const PRIVILEGED_SCOPES = new Set(['full', 'developer']);
@@ -275,6 +276,60 @@ router.delete('/:id', requireAuth, async (req, res) => {
   );
   if (!rows.length) return sendErrorResponse(res, 404, 'API key not found');
   res.json({ revoked: true, id: rows[0].id });
+});
+
+/**
+ * @openapi
+ * /api/api-keys/{id}/usage:
+ *   get:
+ *     summary: Usage audit for one of the caller's API keys
+ *     description: >
+ *       Newest first. Each entry has the endpoint class (read, write,
+ *       withdrawals, developer), method, outcome (allowed, scope_denied),
+ *       the client IP reduced to a network prefix and a truncated user agent.
+ *     tags: [API Keys]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+ *       - { in: query, name: outcome, schema: { type: string, enum: [allowed, scope_denied] } }
+ *       - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+ *       - { in: query, name: before_id, schema: { type: string }, description: Keyset cursor from pagination.next_before_id }
+ *     responses:
+ *       200: { description: Usage entries }
+ *       400: { description: Invalid parameter }
+ *       404: { description: Key not found or not owned by the caller }
+ */
+router.get('/:id/usage', requireAuth, async (req, res) => {
+  const { id } = req.params;
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
+    return sendErrorResponse(res, 400, 'id must be a UUID');
+  }
+  const { limit = '50', before_id: beforeId, outcome } = req.query;
+  if (!/^\d+$/.test(String(limit)) || Number(limit) < 1) {
+    return sendErrorResponse(res, 400, 'limit must be a positive integer');
+  }
+  if (beforeId !== undefined && !/^[1-9]\d{0,17}$/.test(String(beforeId))) {
+    return sendErrorResponse(res, 400, 'before_id must be a positive integer');
+  }
+  if (outcome !== undefined && !USAGE_OUTCOMES.has(outcome)) {
+    return sendErrorResponse(res, 400, `outcome must be one of: ${[...USAGE_OUTCOMES].join(', ')}`);
+  }
+  try {
+    const owned = await db.query('SELECT id FROM api_keys WHERE id = $1 AND user_id = $2', [id, req.user.userId]);
+    if (!owned.rows.length) return sendErrorResponse(res, 404, 'API key not found');
+    const limitNum = Math.min(Number(limit), 100);
+    const usage = await listApiKeyUsage(db, id, { limit: limitNum, beforeId: beforeId ?? null, outcome: outcome ?? null });
+    res.json({
+      usage,
+      pagination: {
+        limit: limitNum,
+        next_before_id: usage.length === limitNum ? String(usage[usage.length - 1].id) : null,
+      },
+    });
+  } catch {
+    sendErrorResponse(res, 500, 'Failed to load API key usage');
+  }
 });
 
 module.exports = router;
